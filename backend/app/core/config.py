@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
 
     DATABASE_URL: str = "sqlite:///./global_jobs.db"
+    REQUIRE_POSTGRES: bool = False
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     LLM_PROVIDER: str = "rule_based"  # rule_based | gemini | openai | ollama
@@ -29,7 +30,10 @@ class Settings(BaseSettings):
     def normalized_database_url(self) -> str:
         url = (self.DATABASE_URL or "").strip()
         if url.startswith("postgres://"):
-            return "postgresql://" + url[len("postgres://"):]
+            url = "postgresql://" + url[len("postgres://"):]
+        if url.startswith("postgresql://") and ("supabase.co" in url or "pooler.supabase.com" in url) and "sslmode=" not in url:
+            sep = "&" if "?" in url else "?"
+            url = f"{url}{sep}sslmode=require"
         return url
 
     @property
