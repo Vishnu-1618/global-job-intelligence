@@ -26,6 +26,23 @@ export default function JobDetailPage() {
   const [loading, setLoading] = useState(true);
   const [savedIds, setSavedIds] = useState<string[]>(getLocalSavedIds());
   const [appliedMsg, setAppliedMsg] = useState('');
+  const [translation, setTranslation] = useState<{ text: string | null; notice: string; cached?: boolean; provider?: string } | null>(null);
+  const [translating, setTranslating] = useState(false);
+
+  const handleTranslate = async () => {
+    if (!job || translating) return;
+    setTranslating(true);
+    try {
+      const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+      const r = await fetch(`${apiBase}/jobs/${encodeURIComponent(job.id)}/translate`, { method: 'POST' });
+      const data = await r.json();
+      setTranslation({ text: data.text, notice: data.notice, cached: data.cached, provider: data.provider });
+    } catch {
+      setTranslation({ text: null, notice: 'Inline translation request failed. Original employer description is preserved below.' });
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -178,20 +195,32 @@ export default function JobDetailPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold text-slate-900">Job Description</h2>
               {job.listing_language && job.listing_language !== 'en' && (
-                <a
-                  href={`https://translate.google.com/?sl=${encodeURIComponent(job.listing_language)}&tl=en&text=${encodeURIComponent((job.description || job.summary).slice(0, 2500))}&op=translate`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold transition-colors"
+                <button
+                  onClick={handleTranslate}
+                  disabled={translating}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl gradient-brand text-white text-xs font-semibold shadow-sm hover:opacity-95 disabled:opacity-60 transition-opacity"
                 >
-                  Translate {job.listing_language.toUpperCase()} → English
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                  {translating ? 'Translating...' : `Translate ${job.listing_language.toUpperCase()} → English`}
+                </button>
               )}
             </div>
+            {translation && (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-blue-800">
+                  <span>English Translation {translation.cached ? '(Cached)' : '(Machine / AI-Translated)'}</span>
+                  {translation.provider && <span className="text-blue-600">{translation.provider}</span>}
+                </div>
+                <p className="text-[11px] text-blue-700">{translation.notice}</p>
+                {translation.text && (
+                  <div className="text-sm text-slate-800 whitespace-pre-line leading-relaxed pt-1 border-t border-blue-200/70">
+                    {translation.text}
+                  </div>
+                )}
+              </div>
+            )}
             {job.listing_language && job.listing_language !== 'en' && (
               <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-3.5 py-2 text-xs text-amber-900">
-                Original employer posting is in <strong>{job.listing_language.toUpperCase()}</strong> and is preserved unchanged below. Use the button above for machine translation into English (company names, locations, and URLs remain verbatim in the original listing).
+                Original employer posting is in <strong>{job.listing_language.toUpperCase()}</strong> and is preserved verbatim below (company names, locations, and URLs are never altered).
               </div>
             )}
             <div className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">

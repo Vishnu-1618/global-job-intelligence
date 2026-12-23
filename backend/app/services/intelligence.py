@@ -459,7 +459,7 @@ def evaluate_verification(title: str, description: str, company_name: str, sourc
         status = "SUSPICIOUS"
         confidence = "MEDIUM"
         explanation = "Flagged SUSPICIOUS due to risk indicators found in listing content. Review carefully before applying."
-    elif https_ok and company_name and source_name in {"Greenhouse", "Stripe Careers", "GitLab Careers"}:
+    elif https_ok and company_name and source_name in {"Greenhouse", "Greenhouse India", "Stripe Careers", "GitLab Careers"}:
         status = "VERIFIED"
         confidence = "HIGH"
         explanation = (

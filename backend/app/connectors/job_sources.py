@@ -85,6 +85,13 @@ DEFAULT_CONNECTORS = [
         "supported_scope": "India, US, UK, Canada, Australia, Germany, Ireland, Singapore",
     },
     {
+        "name": "Greenhouse India",
+        "provider_name": "Official Greenhouse India Boards (Okta, MongoDB, Databricks, Twilio, Elastic, Anthropic, Datadog, Coinbase, Figma)",
+        "base_url": "https://boards-api.greenhouse.io/v1/boards/",
+        "access_method": "OFFICIAL_CAREER_API",
+        "supported_scope": "India-Priority Official Employer Openings (Bengaluru, Hyderabad, Mumbai, Pune, Delhi NCR, Chennai)",
+    },
+    {
         "name": "The Muse",
         "provider_name": "The Muse Public API",
         "base_url": "https://www.themuse.com/api/public/jobs",
@@ -329,6 +336,64 @@ async def fetch_themuse(limit: int = 20) -> list[dict]:
         return out
 
 
+async def fetch_greenhouse_india(limit: int = 50) -> list[dict]:
+    """Official public Greenhouse career boards filtered strictly to India/Tamil Nadu openings."""
+    boards = [
+        ("okta", "Okta"),
+        ("mongodb", "MongoDB"),
+        ("databricks", "Databricks"),
+        ("twilio", "Twilio"),
+        ("elastic", "Elastic"),
+        ("anthropic", "Anthropic"),
+        ("datadog", "Datadog"),
+        ("coinbase", "Coinbase"),
+        ("figma", "Figma"),
+    ]
+    india_tokens = (
+        "india", "bengaluru", "bangalore", "chennai", "coimbatore", "madurai",
+        "hyderabad", "mumbai", "pune", "delhi", "noida", "gurgaon", "gurugram",
+        "kochi", "kolkata", "ahmedabad", "tamil nadu",
+    )
+    out: list[dict] = []
+    per_board = max(5, limit // 5)
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        for slug, comp_name in boards:
+            if len(out) >= limit:
+                break
+            try:
+                r = await client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")
+                if r.status_code != 200:
+                    continue
+                jobs = r.json().get("jobs", [])
+                in_jobs = [
+                    j for j in jobs
+                    if any(k in ((j.get("location") or {}).get("name") or "").lower() for k in india_tokens)
+                ][:per_board]
+                for it in in_jobs:
+                    if len(out) >= limit:
+                        break
+                    loc_name = (it.get("location") or {}).get("name") or "India"
+                    out.append({
+                        "source_name": "Greenhouse India",
+                        "external_job_id": f"{slug}:{it.get('id')}",
+                        "title": it.get("title") or "Untitled Role",
+                        "company": comp_name,
+                        "company_logo": None,
+                        "location": loc_name,
+                        "remote": "remote" in loc_name.lower(),
+                        "employment_type": "FULL_TIME",
+                        "raw_category": ", ".join(d.get("name", "") for d in (it.get("departments") or [])[:2] if isinstance(d, dict)),
+                        "description": f"Official {comp_name} India career opening ({loc_name}). Review full responsibilities, qualifications, and submit directly on {comp_name}'s official Greenhouse career page.",
+                        "raw_salary": None,
+                        "url": it.get("absolute_url") or "",
+                        "posted_at": _parse_dt(it.get("updated_at")),
+                        "explicit_visa": None,
+                    })
+            except Exception:
+                continue
+    return out[:limit]
+
+
 FETCHERS = {
     "Remotive": fetch_remotive,
     "Arbeitnow": fetch_arbeitnow,
@@ -337,6 +402,7 @@ FETCHERS = {
     "Jobicy Global": fetch_jobicy_global,
     "Himalayas": fetch_himalayas,
     "Greenhouse": fetch_greenhouse,
+    "Greenhouse India": fetch_greenhouse_india,
     "The Muse": fetch_themuse,
 }
 

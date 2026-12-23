@@ -144,7 +144,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         src_res = client.get("/api/v1/sources")
         assert src_res.status_code == 200
-        assert len(src_res.json()["connectors"]) == 8
+        assert len(src_res.json()["connectors"]) == 9
 
         nl_res = client.get("/api/v1/search/parse?query=remote+react+jobs+in+Canada")
         assert nl_res.status_code == 200
@@ -152,7 +152,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         adm_res = client.get("/api/v1/admin/overview")
         assert adm_res.status_code == 200
-        assert adm_res.json()["connectors_total"] == 8
+        assert adm_res.json()["connectors_total"] == 9
 
         exp_res = client.post("/api/v1/jobs/expire-stale")
         assert exp_res.status_code == 200

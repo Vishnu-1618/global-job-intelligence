@@ -19,7 +19,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   const [workMode, setWorkMode] = useState('');
   const [visaOnly, setVisaOnly] = useState(false);
   const [maxAgeDays, setMaxAgeDays] = useState(15);
-  const [sort, setSort] = useState('recent');
+  const [sort, setSort] = useState('india_first');
 
   const runSearch = async (targetPage = page) => {
     setLoading(true);
@@ -183,6 +183,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
             aria-label="Sort results"
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
           >
+            <option value="india_first">Sort: India & Tamil Nadu First</option>
             <option value="recent">Sort: Most Recent</option>
             <option value="match">Sort: Resume Skill Match</option>
           </select>

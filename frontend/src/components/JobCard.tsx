@@ -65,6 +65,16 @@ export default function JobCard({ job, isSaved, onToggleSave }: Props) {
       <div className="flex flex-wrap items-center gap-1.5">
         <VerificationBadge status={job.verification_status} />
         <VisaBadge status={job.visa_sponsorship_status} />
+        {job.location_tier === 'TAMIL_NADU' && (
+          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200">
+            Tamil Nadu Priority
+          </span>
+        )}
+        {job.location_tier === 'INDIA' && (
+          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200">
+            India-Based
+          </span>
+        )}
         <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700">
           {job.work_arrangement}
         </span>

@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.core.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.database.session import get_db
 from app.models.entities import (
+    AIAnalysis,
     Application,
     CollectionRun,
     Company,
@@ -126,6 +127,17 @@ class AssistantChatIn(BaseModel):
 # ---------------------------------------------------------------------------
 # Serializers
 # ---------------------------------------------------------------------------
+def _location_tier(country: str, location: str, work_arrangement: str) -> tuple[int, str]:
+    loc_low = f"{country or ''} {location or ''}".lower()
+    if any(k in loc_low for k in ("tamil nadu", "chennai", "coimbatore", "madurai", "trichy", "tiruchirappalli", "salem", "erode", "vellore", "tirunelveli")):
+        return (3, "TAMIL_NADU")
+    if (country or "").lower() == "india" or any(k in loc_low for k in ("india", "bengaluru", "bangalore", "hyderabad", "mumbai", "pune", "delhi", "noida", "gurgaon", "gurugram", "kochi", "kolkata", "ahmedabad", "karnataka", "maharashtra", "telangana", "kerala")):
+        return (2, "INDIA")
+    if (country or "").lower() == "global" or work_arrangement == "REMOTE":
+        return (1, "GLOBAL_REMOTE")
+    return (0, "INTERNATIONAL")
+
+
 def _serialize_job(job: Job, include_details: bool = False, resume_skills: Optional[list[str]] = None) -> dict:
     sal = job.salary_records[0] if job.salary_records else None
     salary_display = None
@@ -169,6 +181,7 @@ def _serialize_job(job: Job, include_details: bool = False, resume_skills: Optio
         "skills": job.required_skills or [],
         "language_requirements": job.language_requirements or [],
         "listing_language": detect_listing_language(f"{job.normalized_title} {job.description}"),
+        "location_tier": _location_tier(job.country, job.normalized_location, job.work_arrangement)[1],
         "visa_sponsorship_status": job.visa_sponsorship_status,
         "visa_evidence": job.visa_evidence,
         "relocation_status": job.relocation_status,
@@ -372,7 +385,7 @@ def list_jobs(
     relocation_only: bool = False,
     max_age_days: int = Query(default=30, ge=1, le=365),
     min_salary_usd: Optional[float] = None,
-    sort: str = Query(default="recent"),
+    sort: str = Query(default="india_first"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -434,16 +447,25 @@ def list_jobs(
         )
 
     total = query.count()
-    if sort == "recent":
-        query = query.order_by(Job.posting_date.desc().nullslast(), Job.created_at.desc())
-    else:
-        query = query.order_by(Job.created_at.desc())
-
-    rows = query.offset((page - 1) * page_size).limit(page_size).all()
     resume_skills = _get_active_resume_skills(db, user)
-    items = [_serialize_job(j, resume_skills=resume_skills) for j in rows]
-    if sort == "match" and resume_skills:
-        items.sort(key=lambda x: (x["compatibility"]["score"] if x.get("compatibility") else -1), reverse=True)
+    if sort == "india_first":
+        all_rows = query.order_by(Job.posting_date.desc().nullslast(), Job.created_at.desc()).all()
+        all_rows.sort(
+            key=lambda j: _location_tier(j.country, j.normalized_location, j.work_arrangement)[0],
+            reverse=True,
+        )
+        start = (page - 1) * page_size
+        rows = all_rows[start:start + page_size]
+        items = [_serialize_job(j, resume_skills=resume_skills) for j in rows]
+    else:
+        if sort == "recent":
+            query = query.order_by(Job.posting_date.desc().nullslast(), Job.created_at.desc())
+        else:
+            query = query.order_by(Job.created_at.desc())
+        rows = query.offset((page - 1) * page_size).limit(page_size).all()
+        items = [_serialize_job(j, resume_skills=resume_skills) for j in rows]
+        if sort == "match" and resume_skills:
+            items.sort(key=lambda x: (x["compatibility"]["score"] if x.get("compatibility") else -1), reverse=True)
 
     return {"items": items, "total": total, "page": page, "page_size": page_size, "resume_personalized": bool(resume_skills)}
 
@@ -922,33 +944,87 @@ async def translate_job_to_english(job_id: str, db: Session = Depends(get_db)):
     if lang == "en":
         return {"job_id": job.id, "source_language": "en", "translated": False, "text": job.description, "notice": "This job description is already in English."}
 
-    from urllib.parse import quote
-    gt_url = f"https://translate.google.com/?sl={lang}&tl=en&text={quote((job.description or '')[:2500])}&op=translate"
+    # Check persistent translation cache in Postgres/SQLAlchemy
+    cached = db.query(AIAnalysis).filter_by(entity_type="job", entity_id=job.id, analysis_type="translation_en").first()
+    if cached and cached.structured_result.get("text"):
+        return {
+            "job_id": job.id,
+            "source_language": lang,
+            "translated": True,
+            "cached": True,
+            "provider": cached.model_reference,
+            "text": cached.structured_result["text"],
+            "notice": "Cached English translation (machine/AI-translated). Original employer text is preserved below.",
+        }
+
     settings = get_settings()
+    translated_text = None
+    provider_used = None
+
     if (settings.LLM_PROVIDER or "rule_based").lower() in {"gemini", "openai", "ollama"} and (settings.LLM_API_KEY or settings.LLM_PROVIDER == "ollama"):
         res = await generate_assistant_reply(
             f"Translate this job description from {lang.upper()} to clear English. Preserve proper company names, cities, and URLs verbatim. Output only the translation.\n\n{job.description[:4000]}",
             [],
         )
         if res.get("provider") != "rule_based_fallback":
-            return {
-                "job_id": job.id,
-                "source_language": lang,
-                "translated": True,
-                "provider": res["provider"],
-                "text": res["reply"],
-                "notice": "AI-translated into English for convenience. Original employer text is preserved below.",
-                "google_translate_url": gt_url,
-            }
+            translated_text = res["reply"]
+            provider_used = res["provider"]
+
+    # Free in-platform machine translation via MyMemory (chunked safely)
+    if not translated_text:
+        import httpx
+        chunks = []
+        raw_desc = (job.description or "")[:1800]
+        for i in range(0, len(raw_desc), 450):
+            part = raw_desc[i:i + 450]
+            if part.strip():
+                chunks.append(part)
+        out_parts = []
+        try:
+            async with httpx.AsyncClient(timeout=12) as client:
+                for ch in chunks:
+                    r = await client.get(
+                        "https://api.mymemory.translated.net/get",
+                        params={"q": ch, "langpair": f"{lang}|en"},
+                    )
+                    if r.status_code == 200:
+                        t = (r.json().get("responseData") or {}).get("translatedText")
+                        if t:
+                            out_parts.append(t)
+            if out_parts:
+                translated_text = " ".join(out_parts)
+                provider_used = "mymemory_machine_translation"
+        except Exception:
+            pass
+
+    if translated_text:
+        db.add(AIAnalysis(
+            entity_type="job",
+            entity_id=job.id,
+            analysis_type="translation_en",
+            model_reference=provider_used or "machine_translation",
+            structured_result={"text": translated_text, "source_language": lang},
+            source_references=[job.primary_application_url],
+            confidence="MEDIUM",
+        ))
+        db.commit()
+        return {
+            "job_id": job.id,
+            "source_language": lang,
+            "translated": True,
+            "cached": False,
+            "provider": provider_used,
+            "text": translated_text,
+            "notice": "Machine-translated into English and cached. Original employer text is preserved below.",
+        }
 
     return {
         "job_id": job.id,
         "source_language": lang,
         "translated": False,
-        "provider": "external_translator_link",
+        "provider": "unavailable",
         "text": None,
-        "notice": f"No LLM API key is configured for inline AI translation. Use Google Translate below to read the {lang.upper()} employer posting in English (original text preserved).",
-        "google_translate_url": gt_url,
+        "notice": "Translation service is temporarily unavailable or rate-limited. Original employer description is preserved below.",
     }
 
 

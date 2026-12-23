@@ -61,6 +61,7 @@ export interface Job {
   skills: string[];
   language_requirements: string[];
   listing_language?: string;
+  location_tier?: 'TAMIL_NADU' | 'INDIA' | 'GLOBAL_REMOTE' | 'INTERNATIONAL';
   visa_sponsorship_status: string;
   visa_evidence?: string | null;
   relocation_status: string;
