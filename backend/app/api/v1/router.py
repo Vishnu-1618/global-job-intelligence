@@ -393,8 +393,22 @@ def list_jobs(
         norm_country = normalize_country_query(country)
         if norm_country.lower() in {"global", "remote"}:
             query = query.filter(or_(Job.country.ilike("Global"), Job.work_arrangement == "REMOTE"))
+        elif norm_country == "India":
+            query = query.filter(or_(
+                Job.country.ilike("India"),
+                Job.normalized_location.ilike("%India%"),
+                Job.normalized_location.ilike("%Bengaluru%"),
+                Job.normalized_location.ilike("%Bangalore%"),
+                Job.normalized_location.ilike("%Chennai%"),
+                Job.normalized_location.ilike("%Hyderabad%"),
+                Job.normalized_location.ilike("%Mumbai%"),
+                Job.normalized_location.ilike("%Pune%"),
+                Job.normalized_location.ilike("%Delhi%"),
+                Job.normalized_location.ilike("%Coimbatore%"),
+                Job.normalized_location.ilike("%Madurai%"),
+            ))
         else:
-            query = query.filter(or_(Job.country.ilike(norm_country), Job.country.ilike(f"%{norm_country}%")))
+            query = query.filter(or_(Job.country.ilike(norm_country), Job.normalized_location.ilike(f"%{norm_country}%")))
     if category:
         query = query.filter(Job.job_category.ilike(f"%{category.strip()}%"))
     if work_arrangement:
@@ -887,6 +901,45 @@ def reprocess_jobs(db: Session = Depends(get_db)):
             updated += 1
     db.commit()
     return {"total": len(jobs), "updated": updated}
+
+
+@router.post("/jobs/{job_id}/translate")
+async def translate_job_to_english(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).filter_by(id=job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    lang = detect_listing_language(f"{job.normalized_title} {job.description}")
+    if lang == "en":
+        return {"job_id": job.id, "source_language": "en", "translated": False, "text": job.description, "notice": "This job description is already in English."}
+
+    from urllib.parse import quote
+    gt_url = f"https://translate.google.com/?sl={lang}&tl=en&text={quote((job.description or '')[:2500])}&op=translate"
+    settings = get_settings()
+    if (settings.LLM_PROVIDER or "rule_based").lower() in {"gemini", "openai", "ollama"} and (settings.LLM_API_KEY or settings.LLM_PROVIDER == "ollama"):
+        res = await generate_assistant_reply(
+            f"Translate this job description from {lang.upper()} to clear English. Preserve proper company names, cities, and URLs verbatim. Output only the translation.\n\n{job.description[:4000]}",
+            [],
+        )
+        if res.get("provider") != "rule_based_fallback":
+            return {
+                "job_id": job.id,
+                "source_language": lang,
+                "translated": True,
+                "provider": res["provider"],
+                "text": res["reply"],
+                "notice": "AI-translated into English for convenience. Original employer text is preserved below.",
+                "google_translate_url": gt_url,
+            }
+
+    return {
+        "job_id": job.id,
+        "source_language": lang,
+        "translated": False,
+        "provider": "external_translator_link",
+        "text": None,
+        "notice": f"No LLM API key is configured for inline AI translation. Use Google Translate below to read the {lang.upper()} employer posting in English (original text preserved).",
+        "google_translate_url": gt_url,
+    }
 
 
 @router.post("/jobs/{job_id}/cover-letter")

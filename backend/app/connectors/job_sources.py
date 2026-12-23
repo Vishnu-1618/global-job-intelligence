@@ -57,6 +57,34 @@ DEFAULT_CONNECTORS = [
         "supported_scope": "Global Remote (with Salary metadata)",
     },
     {
+        "name": "Jobicy India",
+        "provider_name": "Jobicy India Regional Feed",
+        "base_url": "https://jobicy.com/api/v2/remote-jobs?geo=india",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "India Remote & APAC Eligible",
+    },
+    {
+        "name": "Jobicy Global",
+        "provider_name": "Jobicy Multi-Region Feeds",
+        "base_url": "https://jobicy.com/api/v2/remote-jobs",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "USA, UK, Canada, Australia, Singapore, APAC",
+    },
+    {
+        "name": "Himalayas",
+        "provider_name": "Himalayas Public Jobs API",
+        "base_url": "https://himalayas.app/jobs/api",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "Global Remote (with Salary & Seniority)",
+    },
+    {
+        "name": "Greenhouse",
+        "provider_name": "Official Greenhouse Career Boards (Stripe & GitLab)",
+        "base_url": "https://boards-api.greenhouse.io/v1/boards/",
+        "access_method": "OFFICIAL_CAREER_API",
+        "supported_scope": "India, US, UK, Canada, Australia, Germany, Ireland, Singapore",
+    },
+    {
         "name": "The Muse",
         "provider_name": "The Muse Public API",
         "base_url": "https://www.themuse.com/api/public/jobs",
@@ -142,9 +170,10 @@ async def fetch_arbeitnow(limit: int = 40) -> list[dict]:
         return out
 
 
-async def fetch_jobicy(limit: int = 40) -> list[dict]:
+async def fetch_jobicy(limit: int = 40, geo: Optional[str] = None, source_label: str = "Jobicy") -> list[dict]:
+    url = f"https://jobicy.com/api/v2/remote-jobs?count={limit}" + (f"&geo={geo}" if geo else "")
     async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
-        r = await client.get(f"https://jobicy.com/api/v2/remote-jobs?count={limit}")
+        r = await client.get(url)
         r.raise_for_status()
         items = r.json().get("jobs", [])[:limit]
         out = []
@@ -154,12 +183,12 @@ async def fetch_jobicy(limit: int = 40) -> list[dict]:
             curr = it.get("salaryCurrency") or "USD"
             raw_sal = f"{curr} {smin}-{smax}/yr" if (smin or smax) else None
             out.append({
-                "source_name": "Jobicy",
-                "external_job_id": str(it.get("id") or it.get("url")),
+                "source_name": source_label,
+                "external_job_id": f"{geo or 'global'}:{it.get('id') or it.get('url')}",
                 "title": it.get("jobTitle") or "Untitled Role",
                 "company": it.get("companyName") or "Unknown",
                 "company_logo": it.get("companyLogo"),
-                "location": it.get("jobGeo") or "Remote / Worldwide",
+                "location": it.get("jobGeo") or ("India" if geo == "india" else "Remote / Worldwide"),
                 "remote": True,
                 "employment_type": (it.get("jobType", ["FULL_TIME"])[0] if isinstance(it.get("jobType"), list) and it.get("jobType") else "FULL_TIME").upper().replace("-", "_"),
                 "raw_category": ", ".join(it.get("jobIndustry", [])[:2]) if isinstance(it.get("jobIndustry"), list) else "",
@@ -173,6 +202,99 @@ async def fetch_jobicy(limit: int = 40) -> list[dict]:
                 "explicit_visa": None,
             })
         return out
+
+
+async def fetch_jobicy_india(limit: int = 35) -> list[dict]:
+    return await fetch_jobicy(limit=limit, geo="india", source_label="Jobicy India")
+
+
+async def fetch_jobicy_global(limit: int = 30) -> list[dict]:
+    per = max(5, min(15, limit // 4))
+    out: list[dict] = []
+    for geo in ("uk", "canada", "australia", "singapore"):
+        try:
+            out.extend(await fetch_jobicy(limit=per, geo=geo, source_label="Jobicy Global"))
+        except Exception:
+            continue
+    return out[:limit]
+
+
+async def fetch_himalayas(limit: int = 30) -> list[dict]:
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        r = await client.get(f"https://himalayas.app/jobs/api?limit={limit}")
+        r.raise_for_status()
+        items = r.json().get("jobs", [])[:limit]
+        out = []
+        for it in items:
+            locs = it.get("locationRestrictions") or []
+            loc_str = ", ".join(locs[:3]) if isinstance(locs, list) and locs else "Worldwide Remote"
+            smin = it.get("minSalary")
+            smax = it.get("maxSalary")
+            curr = it.get("currency") or "USD"
+            raw_sal = f"{curr} {smin}-{smax}/yr" if (smin or smax) else None
+            out.append({
+                "source_name": "Himalayas",
+                "external_job_id": str(it.get("guid") or it.get("applicationLink") or it.get("title")),
+                "title": it.get("title") or "Untitled Role",
+                "company": it.get("companyName") or "Unknown",
+                "company_logo": it.get("companyLogo"),
+                "location": loc_str,
+                "remote": True,
+                "employment_type": (it.get("employmentType") or "FULL_TIME").upper().replace("-", "_").replace(" ", "_"),
+                "raw_category": ", ".join(it.get("categories", [])[:2]) if isinstance(it.get("categories"), list) else "",
+                "description": it.get("description") or it.get("excerpt") or "",
+                "raw_salary": raw_sal,
+                "salary_min": float(smin) if smin else None,
+                "salary_max": float(smax) if smax else None,
+                "salary_currency": curr,
+                "url": it.get("applicationLink") or "",
+                "posted_at": _parse_dt(it.get("pubDate")),
+                "explicit_visa": None,
+            })
+        return out
+
+
+async def fetch_greenhouse(limit: int = 35) -> list[dict]:
+    """Official public Greenhouse career boards (Stripe & GitLab — verified employer listings)."""
+    boards = [("stripe", "Stripe"), ("gitlab", "GitLab")]
+    out: list[dict] = []
+    per_board = max(10, limit // len(boards))
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        for slug, comp_name in boards:
+            try:
+                r = await client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")
+                if r.status_code != 200:
+                    continue
+                jobs = r.json().get("jobs", [])
+                # Prioritize India + target international countries first
+                preferred = [
+                    j for j in jobs
+                    if any(k in ((j.get("location") or {}).get("name") or "").lower()
+                           for k in ("india", "bengaluru", "bangalore", "chennai", "hyderabad", "mumbai", "pune", "delhi",
+                                     "singapore", "ireland", "dublin", "uk", "london", "canada", "toronto", "germany", "australia"))
+                ]
+                selected = (preferred + [j for j in jobs if j not in preferred])[:per_board]
+                for it in selected:
+                    loc_name = (it.get("location") or {}).get("name") or "Global"
+                    out.append({
+                        "source_name": "Greenhouse",
+                        "external_job_id": f"{slug}:{it.get('id')}",
+                        "title": it.get("title") or "Untitled Role",
+                        "company": comp_name,
+                        "company_logo": None,
+                        "location": loc_name,
+                        "remote": "remote" in loc_name.lower(),
+                        "employment_type": "FULL_TIME",
+                        "raw_category": ", ".join(d.get("name", "") for d in (it.get("departments") or [])[:2] if isinstance(d, dict)),
+                        "description": f"Official {comp_name} career opening in {loc_name}. View full requirements and apply directly on {comp_name}'s official Greenhouse career page.",
+                        "raw_salary": None,
+                        "url": it.get("absolute_url") or "",
+                        "posted_at": _parse_dt(it.get("updated_at")),
+                        "explicit_visa": None,
+                    })
+            except Exception:
+                continue
+    return out[:limit]
 
 
 async def fetch_themuse(limit: int = 20) -> list[dict]:
@@ -210,6 +332,10 @@ FETCHERS = {
     "Remotive": fetch_remotive,
     "Arbeitnow": fetch_arbeitnow,
     "Jobicy": fetch_jobicy,
+    "Jobicy India": fetch_jobicy_india,
+    "Jobicy Global": fetch_jobicy_global,
+    "Himalayas": fetch_himalayas,
+    "Greenhouse": fetch_greenhouse,
     "The Muse": fetch_themuse,
 }
 

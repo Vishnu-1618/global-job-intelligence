@@ -174,8 +174,26 @@ export default function JobDetailPage() {
             </div>
           )}
 
-          <div className="glass-card rounded-2xl p-6">
-            <h2 className="font-semibold text-slate-900 mb-3">Job Description</h2>
+          <div className="glass-card rounded-2xl p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold text-slate-900">Job Description</h2>
+              {job.listing_language && job.listing_language !== 'en' && (
+                <a
+                  href={`https://translate.google.com/?sl=${encodeURIComponent(job.listing_language)}&tl=en&text=${encodeURIComponent((job.description || job.summary).slice(0, 2500))}&op=translate`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold transition-colors"
+                >
+                  Translate {job.listing_language.toUpperCase()} → English
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
+            {job.listing_language && job.listing_language !== 'en' && (
+              <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-3.5 py-2 text-xs text-amber-900">
+                Original employer posting is in <strong>{job.listing_language.toUpperCase()}</strong> and is preserved unchanged below. Use the button above for machine translation into English (company names, locations, and URLs remain verbatim in the original listing).
+              </div>
+            )}
             <div className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
               {job.description || job.summary}
             </div>

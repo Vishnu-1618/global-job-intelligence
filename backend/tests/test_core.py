@@ -105,6 +105,10 @@ def test_country_normalization_and_negation_verification():
     assert infer_country("Bengaluru, India", False)[0] == "India"
     assert infer_country("Kuala Lumpur", False)[0] == "Malaysia"
     assert infer_country("Dubai", False)[0] == "United Arab Emirates"
+    assert infer_country("Coimbatore, Tamil Nadu", False)[0] == "India"
+    assert infer_country("Madurai", False)[0] == "India"
+    assert infer_country("Bremen", False)[0] == "Germany"
+    assert infer_country("Trier", False)[0] == "Germany"
     assert normalize_country_query("IN") == "India"
     assert normalize_country_query("UK") == "United Kingdom"
     assert normalize_country_query("UAE") == "United Arab Emirates"
@@ -140,7 +144,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         src_res = client.get("/api/v1/sources")
         assert src_res.status_code == 200
-        assert len(src_res.json()["connectors"]) == 4
+        assert len(src_res.json()["connectors"]) == 8
 
         nl_res = client.get("/api/v1/search/parse?query=remote+react+jobs+in+Canada")
         assert nl_res.status_code == 200
@@ -148,7 +152,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         adm_res = client.get("/api/v1/admin/overview")
         assert adm_res.status_code == 200
-        assert adm_res.json()["connectors_total"] == 4
+        assert adm_res.json()["connectors_total"] == 8
 
         exp_res = client.post("/api/v1/jobs/expire-stale")
         assert exp_res.status_code == 200

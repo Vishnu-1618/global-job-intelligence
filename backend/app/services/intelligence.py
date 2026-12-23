@@ -41,6 +41,10 @@ COUNTRY_HINTS: list[tuple[str, str]] = [
     ("allemagne", "Germany"), ("berlin", "Germany"), ("munich", "Germany"), ("münchen", "Germany"),
     ("hamburg", "Germany"), ("frankfurt", "Germany"), ("cologne", "Germany"), ("köln", "Germany"),
     ("stuttgart", "Germany"), ("düsseldorf", "Germany"), ("leipzig", "Germany"), ("karlsruhe", "Germany"),
+    ("bremen", "Germany"), ("essenbach", "Germany"), ("trier", "Germany"), ("bonn", "Germany"),
+    ("dortmund", "Germany"), ("nürnberg", "Germany"), ("dresden", "Germany"), ("hannover", "Germany"),
+    ("mannheim", "Germany"), ("mainz", "Germany"), ("augsburg", "Germany"), ("wiesbaden", "Germany"),
+    ("münster", "Germany"), ("bochum", "Germany"), ("freiburg", "Germany"), ("essen", "Germany"),
     # United Kingdom
     ("united kingdom", "United Kingdom"), ("great britain", "United Kingdom"),
     ("großbritannien", "United Kingdom"), ("vereinigtes königreich", "United Kingdom"),
@@ -49,8 +53,14 @@ COUNTRY_HINTS: list[tuple[str, str]] = [
     # India
     ("india", "India"), ("indien", "India"), ("bengaluru", "India"), ("bangalore", "India"),
     ("mumbai", "India"), ("hyderabad", "India"), ("chennai", "India"), ("pune", "India"),
-    ("delhi", "India"), ("noida", "India"), ("gurgaon", "India"), ("gurugram", "India"),
-    ("kolkata", "India"), ("ahmedabad", "India"),
+    ("delhi", "India"), ("new delhi", "India"), ("noida", "India"), ("gurgaon", "India"),
+    ("gurugram", "India"), ("kolkata", "India"), ("ahmedabad", "India"), ("coimbatore", "India"),
+    ("madurai", "India"), ("kochi", "India"), ("cochin", "India"), ("trivandrum", "India"),
+    ("thiruvananthapuram", "India"), ("visakhapatnam", "India"), ("indore", "India"),
+    ("jaipur", "India"), ("chandigarh", "India"), ("tamil nadu", "India"), ("karnataka", "India"),
+    ("maharashtra", "India"), ("telangana", "India"), ("kerala", "India"), ("gujarat", "India"),
+    ("uttar pradesh", "India"), ("west bengal", "India"), ("haryana", "India"), ("andhra pradesh", "India"),
+    ("rajasthan", "India"),
     # Canada
     ("canada", "Canada"), ("kanada", "Canada"), ("toronto", "Canada"), ("vancouver", "Canada"),
     ("montreal", "Canada"), ("ottawa", "Canada"), ("calgary", "Canada"),
@@ -449,7 +459,14 @@ def evaluate_verification(title: str, description: str, company_name: str, sourc
         status = "SUSPICIOUS"
         confidence = "MEDIUM"
         explanation = "Flagged SUSPICIOUS due to risk indicators found in listing content. Review carefully before applying."
-    elif https_ok and company_name and source_name in {"Remotive", "Arbeitnow", "Jobicy", "The Muse"}:
+    elif https_ok and company_name and source_name in {"Greenhouse", "Stripe Careers", "GitLab Careers"}:
+        status = "VERIFIED"
+        confidence = "HIGH"
+        explanation = (
+            f"Collected directly from the employer's official public Greenhouse career board (`{source_name}`) "
+            "with a valid HTTPS application link."
+        )
+    elif https_ok and company_name and source_name in {"Remotive", "Arbeitnow", "Jobicy", "Jobicy India", "Jobicy Global", "Himalayas", "The Muse"}:
         status = "PARTIALLY_VERIFIED"
         confidence = "MEDIUM"
         explanation = (
