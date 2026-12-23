@@ -1,0 +1,406 @@
+"""Legitimate, permitted public job-source connectors (no auth required, no scraping/bypassing).
+Sources:
+1. Remotive (https://remotive.com/api/remote-jobs)
+2. Arbeitnow (https://www.arbeitnow.com/api/job-board-api)
+3. Jobicy (https://jobicy.com/api/v2/remote-jobs)
+4. The Muse (https://www.themuse.com/api/public/jobs)
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Optional
+import httpx
+from sqlalchemy.orm import Session
+
+from app.models.entities import (
+    CollectionRun,
+    Company,
+    ConnectorRegistry,
+    Job,
+    JobSourceRecord,
+    JobVerification,
+    SalaryRecord,
+)
+from app.services.intelligence import (
+    classify_category,
+    classify_experience,
+    duplicate_similarity,
+    evaluate_verification,
+    extract_international_evidence,
+    extract_skills,
+    infer_country,
+    normalize_key,
+    parse_salary,
+    strip_html,
+)
+
+DEFAULT_CONNECTORS = [
+    {
+        "name": "Remotive",
+        "provider_name": "Remotive Public API",
+        "base_url": "https://remotive.com/api/remote-jobs",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "Global Remote (Tech & Non-Tech)",
+    },
+    {
+        "name": "Arbeitnow",
+        "provider_name": "Arbeitnow Job Board API",
+        "base_url": "https://www.arbeitnow.com/api/job-board-api",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "Europe & Global (with Visa metadata)",
+    },
+    {
+        "name": "Jobicy",
+        "provider_name": "Jobicy Remote Jobs API",
+        "base_url": "https://jobicy.com/api/v2/remote-jobs",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "Global Remote (with Salary metadata)",
+    },
+    {
+        "name": "The Muse",
+        "provider_name": "The Muse Public API",
+        "base_url": "https://www.themuse.com/api/public/jobs",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "Global / US (Tech, Business & Admin)",
+    },
+]
+
+
+def _parse_dt(val) -> Optional[datetime]:
+    if not val:
+        return None
+    if isinstance(val, (int, float)):
+        try:
+            return datetime.fromtimestamp(val, tz=timezone.utc)
+        except Exception:
+            return None
+    s = str(val).strip()
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def ensure_connectors_seeded(db: Session) -> None:
+    for meta in DEFAULT_CONNECTORS:
+        existing = db.query(ConnectorRegistry).filter_by(name=meta["name"]).first()
+        if not existing:
+            db.add(ConnectorRegistry(**meta, status="ACTIVE", enabled=True))
+    db.commit()
+
+
+async def fetch_remotive(limit: int = 40) -> list[dict]:
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        r = await client.get(f"https://remotive.com/api/remote-jobs?limit={limit}")
+        r.raise_for_status()
+        items = r.json().get("jobs", [])[:limit]
+        out = []
+        for it in items:
+            out.append({
+                "source_name": "Remotive",
+                "external_job_id": str(it.get("id")),
+                "title": it.get("title") or "Untitled Role",
+                "company": it.get("company_name") or "Unknown",
+                "company_logo": it.get("company_logo"),
+                "location": it.get("candidate_required_location") or "Worldwide Remote",
+                "remote": True,
+                "employment_type": (it.get("job_type") or "FULL_TIME").upper().replace("-", "_"),
+                "raw_category": it.get("category") or "",
+                "description": it.get("description") or "",
+                "raw_salary": it.get("salary") or None,
+                "url": it.get("url") or "",
+                "posted_at": _parse_dt(it.get("publication_date")),
+                "explicit_visa": None,
+            })
+        return out
+
+
+async def fetch_arbeitnow(limit: int = 40) -> list[dict]:
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        r = await client.get("https://www.arbeitnow.com/api/job-board-api")
+        r.raise_for_status()
+        items = r.json().get("data", [])[:limit]
+        out = []
+        for it in items:
+            out.append({
+                "source_name": "Arbeitnow",
+                "external_job_id": str(it.get("slug") or it.get("url")),
+                "title": it.get("title") or "Untitled Role",
+                "company": it.get("company_name") or "Unknown",
+                "company_logo": None,
+                "location": it.get("location") or ("Remote" if it.get("remote") else "Europe"),
+                "remote": bool(it.get("remote")),
+                "employment_type": "FULL_TIME",
+                "raw_category": ", ".join(it.get("tags", [])[:2]) if isinstance(it.get("tags"), list) else "",
+                "description": it.get("description") or "",
+                "raw_salary": None,
+                "url": it.get("url") or "",
+                "posted_at": _parse_dt(it.get("created_at")),
+                "explicit_visa": it.get("visa_sponsorship") if isinstance(it.get("visa_sponsorship"), bool) else None,
+            })
+        return out
+
+
+async def fetch_jobicy(limit: int = 40) -> list[dict]:
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        r = await client.get(f"https://jobicy.com/api/v2/remote-jobs?count={limit}")
+        r.raise_for_status()
+        items = r.json().get("jobs", [])[:limit]
+        out = []
+        for it in items:
+            smin = it.get("annualSalaryMin")
+            smax = it.get("annualSalaryMax")
+            curr = it.get("salaryCurrency") or "USD"
+            raw_sal = f"{curr} {smin}-{smax}/yr" if (smin or smax) else None
+            out.append({
+                "source_name": "Jobicy",
+                "external_job_id": str(it.get("id") or it.get("url")),
+                "title": it.get("jobTitle") or "Untitled Role",
+                "company": it.get("companyName") or "Unknown",
+                "company_logo": it.get("companyLogo"),
+                "location": it.get("jobGeo") or "Remote / Worldwide",
+                "remote": True,
+                "employment_type": (it.get("jobType", ["FULL_TIME"])[0] if isinstance(it.get("jobType"), list) and it.get("jobType") else "FULL_TIME").upper().replace("-", "_"),
+                "raw_category": ", ".join(it.get("jobIndustry", [])[:2]) if isinstance(it.get("jobIndustry"), list) else "",
+                "description": it.get("jobDescription") or it.get("jobExcerpt") or "",
+                "raw_salary": raw_sal,
+                "salary_min": float(smin) if smin else None,
+                "salary_max": float(smax) if smax else None,
+                "salary_currency": curr,
+                "url": it.get("url") or "",
+                "posted_at": _parse_dt(it.get("pubDate")),
+                "explicit_visa": None,
+            })
+        return out
+
+
+async def fetch_themuse(limit: int = 20) -> list[dict]:
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        r = await client.get("https://www.themuse.com/api/public/jobs?page=1")
+        r.raise_for_status()
+        items = r.json().get("results", [])[:limit]
+        out = []
+        for it in items:
+            locs = [l.get("name", "") for l in it.get("locations", []) if isinstance(l, dict)]
+            cats = [c.get("name", "") for c in it.get("categories", []) if isinstance(c, dict)]
+            loc_str = ", ".join(locs[:2]) if locs else "Global"
+            comp = it.get("company", {}) if isinstance(it.get("company"), dict) else {}
+            url = (it.get("refs") or {}).get("landing_page", "")
+            out.append({
+                "source_name": "The Muse",
+                "external_job_id": str(it.get("id") or url),
+                "title": it.get("name") or "Untitled Role",
+                "company": comp.get("name") or "Unknown",
+                "company_logo": None,
+                "location": loc_str,
+                "remote": "remote" in loc_str.lower() or "flexible" in loc_str.lower(),
+                "employment_type": "FULL_TIME",
+                "raw_category": ", ".join(cats[:2]),
+                "description": it.get("contents") or "",
+                "raw_salary": None,
+                "url": url,
+                "posted_at": _parse_dt(it.get("publication_date")),
+                "explicit_visa": None,
+            })
+        return out
+
+
+FETCHERS = {
+    "Remotive": fetch_remotive,
+    "Arbeitnow": fetch_arbeitnow,
+    "Jobicy": fetch_jobicy,
+    "The Muse": fetch_themuse,
+}
+
+
+def upsert_raw_listing(db: Session, raw: dict) -> str:
+    """Persist a single raw listing with deduplication & full source-record preservation.
+    Returns: 'created' | 'consolidated' | 'updated'
+    """
+    source_name = raw["source_name"]
+    ext_id = raw["external_job_id"]
+    now = datetime.now(timezone.utc)
+
+    existing_src = db.query(JobSourceRecord).filter_by(source_name=source_name, external_job_id=ext_id).first()
+    if existing_src:
+        existing_src.last_checked_at = now
+        return "updated"
+
+    comp_name = (raw.get("company") or "Unknown").strip()
+    comp_key = normalize_key(comp_name) or "unknown"
+    company = db.query(Company).filter_by(normalized_name=comp_key).first()
+    if not company:
+        company = Company(
+            name=comp_name,
+            normalized_name=comp_key,
+            industry=raw.get("raw_category") or None,
+            logo_url=raw.get("company_logo"),
+            source_attribution=f"Discovered via {source_name}",
+        )
+        db.add(company)
+        db.flush()
+
+    clean_desc = strip_html(raw.get("description"))
+    title = (raw.get("title") or "Untitled Role").strip()
+    title_key = normalize_key(title)
+    loc = (raw.get("location") or "Remote / Global").strip()
+    country, city = infer_country(loc, bool(raw.get("remote")))
+
+    # Multi-signal duplicate candidate check within same company
+    candidates = db.query(Job).filter(Job.company_id == company.id).limit(25).all()
+    matched_job: Optional[Job] = None
+    best_score = 0.0
+    for cand in candidates:
+        sc = duplicate_similarity(title, loc, clean_desc, cand.normalized_title, cand.normalized_location, cand.description)
+        if sc >= 0.80 and sc > best_score:
+            best_score = sc
+            matched_job = cand
+
+    posted_at = raw.get("posted_at")
+    if matched_job:
+        db.add(JobSourceRecord(
+            job_id=matched_job.id,
+            source_name=source_name,
+            external_job_id=ext_id,
+            original_title=title[:300],
+            original_description=clean_desc[:12000],
+            original_salary=raw.get("raw_salary"),
+            original_location=loc[:255],
+            original_posting_date=posted_at,
+            original_url=raw.get("url") or "",
+            source_application_url=raw.get("url") or "",
+            duplicate_match_score=best_score,
+            last_checked_at=now,
+        ))
+        return "consolidated"
+
+    intel_intl = extract_international_evidence(clean_desc, raw.get("explicit_visa"), loc)
+    verif = evaluate_verification(title, clean_desc, comp_name, source_name, raw.get("url") or "", posted_at)
+    skills = extract_skills(f"{title}\n{clean_desc}")
+    category = classify_category(title, raw.get("raw_category") or "")
+    exp = classify_experience(title, clean_desc)
+    work_mode = "REMOTE" if raw.get("remote") or "remote" in loc.lower() else ("HYBRID" if "hybrid" in loc.lower() else "ONSITE")
+
+    job = Job(
+        company_id=company.id,
+        normalized_title=title[:255],
+        title_key=title_key[:255],
+        country=country[:100],
+        city=city[:120] if city else None,
+        normalized_location=loc[:255],
+        job_category=category[:100],
+        employment_type=(raw.get("employment_type") or "FULL_TIME")[:40],
+        work_arrangement=work_mode,
+        experience_level=exp,
+        description=clean_desc[:12000],
+        required_skills=skills,
+        language_requirements=intel_intl["language_requirements"],
+        visa_sponsorship_status=intel_intl["visa_sponsorship_status"],
+        visa_evidence=intel_intl["visa_evidence"],
+        relocation_status=intel_intl["relocation_status"],
+        relocation_evidence=intel_intl["relocation_evidence"],
+        international_eligibility=intel_intl["international_eligibility"],
+        posting_date=posted_at,
+        availability_status="EXPIRED" if verif["verification_status"] == "EXPIRED" else "ACTIVE",
+        primary_application_url=raw.get("url") or "",
+        primary_source_name=source_name,
+        verification_status=verif["verification_status"],
+    )
+    db.add(job)
+    db.flush()
+
+    db.add(JobSourceRecord(
+        job_id=job.id,
+        source_name=source_name,
+        external_job_id=ext_id,
+        original_title=title[:300],
+        original_description=clean_desc[:12000],
+        original_salary=raw.get("raw_salary"),
+        original_location=loc[:255],
+        original_posting_date=posted_at,
+        original_url=raw.get("url") or "",
+        source_application_url=raw.get("url") or "",
+        duplicate_match_score=1.0,
+        last_checked_at=now,
+    ))
+
+    db.add(JobVerification(
+        job_id=job.id,
+        verification_status=verif["verification_status"],
+        verification_evidence=verif["verification_evidence"],
+        official_source_reference=verif["official_source_reference"],
+        risk_indicators=verif["risk_indicators"],
+        confidence_level=verif["confidence_level"],
+        explanation=verif["explanation"],
+    ))
+
+    sal = parse_salary(
+        raw.get("raw_salary"),
+        raw.get("salary_min"),
+        raw.get("salary_max"),
+        raw.get("salary_currency"),
+    )
+    if sal:
+        db.add(SalaryRecord(
+            job_id=job.id,
+            company_id=company.id,
+            salary_source=source_name,
+            **sal,
+        ))
+    return "created"
+
+
+async def sync_all_sources(db: Session, limit_per_source: int = 35) -> list[dict]:
+    """Run all enabled connectors with fault isolation (one failure never stops others)."""
+    ensure_connectors_seeded(db)
+    connectors = db.query(ConnectorRegistry).filter_by(enabled=True).all()
+    results = []
+    for conn in connectors:
+        fetcher = FETCHERS.get(conn.name)
+        if not fetcher:
+            continue
+        run = CollectionRun(connector_name=conn.name, status="RUNNING")
+        db.add(run)
+        db.commit()
+        try:
+            items = await fetcher(limit=limit_per_source)
+            created = consolidated = 0
+            for raw in items:
+                if not raw.get("url"):
+                    continue
+                outcome = upsert_raw_listing(db, raw)
+                if outcome == "created":
+                    created += 1
+                elif outcome == "consolidated":
+                    consolidated += 1
+            now = datetime.now(timezone.utc)
+            run.status = "COMPLETED"
+            run.fetched_count = len(items)
+            run.created_count = created
+            run.consolidated_count = consolidated
+            run.completed_at = now
+            conn.status = "ACTIVE"
+            conn.last_successful_collection = now
+            conn.last_failure = None
+            conn.total_fetched = (conn.total_fetched or 0) + len(items)
+            db.commit()
+            results.append({
+                "source": conn.name, "status": "COMPLETED",
+                "fetched": len(items), "created": created, "consolidated": consolidated,
+            })
+        except Exception as exc:
+            db.rollback()
+            now = datetime.now(timezone.utc)
+            run = db.query(CollectionRun).filter_by(id=run.id).first()
+            if run:
+                run.status = "FAILED"
+                run.error_message = str(exc)[:500]
+                run.completed_at = now
+            conn = db.query(ConnectorRegistry).filter_by(name=conn.name).first()
+            if conn:
+                conn.status = "FAILED"
+                conn.last_failure = str(exc)[:500]
+            db.commit()
+            results.append({"source": conn.name, "status": "FAILED", "error": str(exc)[:200]})
+    return results

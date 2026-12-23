@@ -1,0 +1,115 @@
+from datetime import datetime, timezone
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services.intelligence import (
+    classify_category,
+    duplicate_similarity,
+    evaluate_verification,
+    extract_international_evidence,
+    extract_skills,
+    parse_nl_search_query,
+    parse_salary,
+)
+from app.services.resume_parser import analyze_resume_text, score_job_compatibility
+
+
+def test_skill_extraction_and_category():
+    skills = extract_skills("Looking for a Python, FastAPI, PostgreSQL and React developer")
+    assert "Python" in skills
+    assert "Fastapi" in skills or "FastAPI" in skills
+    assert "React" in skills
+    assert classify_category("Senior Backend Software Engineer") == "Software Engineering"
+    assert classify_category("Digital Marketing Manager") == "Marketing"
+
+
+def test_salary_parsing_and_normalization():
+    sal = parse_salary("$100k - $130k / year")
+    assert sal is not None
+    assert sal["currency"] == "USD"
+    assert sal["salary_min"] == 100000
+    assert sal["salary_max"] == 130000
+    assert sal["salary_type"] == "OFFICIAL_EMPLOYER_DISCLOSED"
+
+
+def test_verification_flags_suspicious_and_never_false_verifies():
+    res = evaluate_verification(
+        "Remote Data Entry",
+        "Pay a registration fee via WhatsApp only for guaranteed income.",
+        "Unknown Co",
+        "Other",
+        "http://example.com/job",
+        datetime.now(timezone.utc),
+    )
+    assert res["verification_status"] == "SUSPICIOUS"
+    assert len(res["risk_indicators"]) >= 2
+
+    legit = evaluate_verification(
+        "Python Engineer",
+        "Build APIs with Python and SQL.",
+        "Acme Corp",
+        "Remotive",
+        "https://remotive.com/remote-jobs/123",
+        datetime.now(timezone.utc),
+    )
+    assert legit["verification_status"] == "PARTIALLY_VERIFIED"
+
+
+def test_duplicate_similarity_prevents_false_merge():
+    same = duplicate_similarity(
+        "Senior Python Developer", "Remote Europe", "Build FastAPI services with PostgreSQL",
+        "Senior Python Developer", "Remote - Europe", "Build FastAPI services with PostgreSQL",
+    )
+    diff = duplicate_similarity(
+        "Senior Python Developer", "Berlin", "Build FastAPI APIs",
+        "Marketing Coordinator", "London", "Manage SEO campaigns",
+    )
+    assert same >= 0.80
+    assert diff < 0.50
+
+
+def test_international_evidence_and_nl_parser():
+    ev = extract_international_evidence("We offer visa sponsorship and relocation package for candidates. Fluent English required.")
+    assert ev["visa_sponsorship_status"] == "EXPLICITLY_MENTIONED"
+    assert ev["relocation_status"] == "EXPLICITLY_MENTIONED"
+    assert "English" in ev["language_requirements"]
+
+    parsed = parse_nl_search_query("Find remote python jobs in Germany with visa sponsorship last 15 days $80k")
+    assert parsed["work_arrangement"] == "REMOTE"
+    assert parsed["country"] == "Germany"
+    assert parsed["visa_only"] is True
+    assert parsed["max_age_days"] == 15
+    assert parsed["min_salary_usd"] == 80000
+
+
+def test_resume_analysis_and_compatibility():
+    analysis = analyze_resume_text("Skills: Python, FastAPI, SQL, Docker. Education: B.Tech CS. Built 3 projects.")
+    assert "Python" in analysis["explicit_skills"]
+    assert analysis["structured_profile"]["sections_found"]["education"] is True
+    comp = score_job_compatibility(["Python", "SQL"], ["Python", "SQL", "Docker", "AWS"], "Backend Eng")
+    assert comp["score"] == 50
+    assert "AWS" in comp["missing_skills"]
+
+
+def test_api_resume_independent_discovery_and_auth():
+    with TestClient(app) as client:
+        r = client.get("/api/v1/health")
+        assert r.status_code == 200
+        assert r.json()["status"] == "ok"
+
+        # Job discovery works WITHOUT auth or resume
+        jobs_res = client.get("/api/v1/jobs")
+        assert jobs_res.status_code == 200
+        assert "items" in jobs_res.json()
+
+        dash_res = client.get("/api/v1/dashboard/analytics")
+        assert dash_res.status_code == 200
+        assert "totals" in dash_res.json()
+
+        src_res = client.get("/api/v1/sources")
+        assert src_res.status_code == 200
+        assert len(src_res.json()["connectors"]) == 4
+
+        nl_res = client.get("/api/v1/search/parse?query=remote+react+jobs+in+Canada")
+        assert nl_res.status_code == 200
+        assert nl_res.json()["filters"]["country"] == "Canada"

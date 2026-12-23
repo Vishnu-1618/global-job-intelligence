@@ -1,0 +1,819 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+import uuid
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload
+
+from app.connectors.job_sources import ensure_connectors_seeded, sync_all_sources
+from app.core.config import get_settings
+from app.core.security import create_access_token, decode_access_token, hash_password, verify_password
+from app.database.session import get_db
+from app.models.entities import (
+    Application,
+    CollectionRun,
+    Company,
+    ConnectorRegistry,
+    FollowedCompany,
+    Job,
+    JobSourceRecord,
+    JobVerification,
+    Notification,
+    Resume,
+    SalaryRecord,
+    SavedJob,
+    SavedSearch,
+    User,
+    UserPreference,
+)
+from app.services.intelligence import parse_nl_search_query
+from app.services.llm_adapter import generate_assistant_reply
+from app.services.resume_parser import analyze_resume_text, extract_text_from_bytes, score_job_compatibility
+
+router = APIRouter()
+bearer = HTTPBearer(auto_error=False)
+
+ALLOWED_APP_STATUSES = {
+    "SAVED", "INTERESTED", "PLANNED", "APPLIED", "ASSESSMENT",
+    "INTERVIEW", "SELECTED", "REJECTED", "WITHDRAWN", "NO_RESPONSE",
+}
+
+
+# ---------------------------------------------------------------------------
+# Auth helpers
+# ---------------------------------------------------------------------------
+def get_current_user_optional(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    if not creds:
+        return None
+    payload = decode_access_token(creds.credentials)
+    if not payload or not payload.get("sub"):
+        return None
+    return db.query(User).filter_by(id=payload["sub"]).first()
+
+
+def get_current_user(user: Optional[User] = Depends(get_current_user_optional)) -> User:
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
+    return user
+
+
+# ---------------------------------------------------------------------------
+# Pydantic schemas
+# ---------------------------------------------------------------------------
+class RegisterIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=6, max_length=128)
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class PreferenceIn(BaseModel):
+    preferred_countries: list[str] = []
+    preferred_locations: list[str] = []
+    preferred_job_categories: list[str] = []
+    preferred_roles: list[str] = []
+    preferred_skills: list[str] = []
+    salary_minimum: Optional[float] = None
+    salary_maximum: Optional[float] = None
+    preferred_currency: str = "USD"
+    employment_types: list[str] = []
+    work_arrangements: list[str] = []
+    experience_level: Optional[str] = None
+    default_job_age_days: int = Field(default=15, ge=1, le=90)
+
+
+class ApplicationUpsertIn(BaseModel):
+    job_id: str
+    status: str = "APPLIED"
+    notes: Optional[str] = None
+    interview_date: Optional[datetime] = None
+    interview_notes: Optional[str] = None
+    follow_up_date: Optional[datetime] = None
+
+
+class SavedSearchIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    conditions: dict = {}
+    notification_enabled: bool = True
+
+
+class AssistantChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    country: Optional[str] = None
+    work_arrangement: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Serializers
+# ---------------------------------------------------------------------------
+def _serialize_job(job: Job, include_details: bool = False, resume_skills: Optional[list[str]] = None) -> dict:
+    sal = job.salary_records[0] if job.salary_records else None
+    salary_display = None
+    salary_obj = None
+    if sal:
+        salary_display = sal.raw_text or (
+            f"{sal.currency} {int(sal.salary_min):,}–{int(sal.salary_max):,} ({sal.salary_period})"
+            if sal.salary_min and sal.salary_max
+            else f"{sal.currency} {int(sal.salary_min or sal.salary_max or 0):,} ({sal.salary_period})"
+        )
+        salary_obj = {
+            "salary_min": sal.salary_min,
+            "salary_max": sal.salary_max,
+            "currency": sal.currency,
+            "salary_period": sal.salary_period,
+            "salary_type": sal.salary_type,
+            "salary_source": sal.salary_source,
+            "normalized_annual_usd_min": sal.normalized_annual_usd_min,
+            "normalized_annual_usd_max": sal.normalized_annual_usd_max,
+            "confidence_level": sal.confidence_level,
+            "evidence_note": sal.evidence_note,
+            "display": salary_display,
+        }
+
+    sources = sorted({sr.source_name for sr in job.source_records}) if job.source_records else [job.primary_source_name]
+    compat = score_job_compatibility(resume_skills or [], job.required_skills or [], job.normalized_title) if resume_skills else None
+
+    data = {
+        "id": job.id,
+        "title": job.normalized_title,
+        "company_id": job.company_id,
+        "company": job.company.name if job.company else "Unknown",
+        "company_logo": job.company.logo_url if job.company else None,
+        "country": job.country,
+        "city": job.city,
+        "location": job.normalized_location,
+        "category": job.job_category,
+        "employment_type": job.employment_type,
+        "work_arrangement": job.work_arrangement,
+        "experience_level": job.experience_level,
+        "skills": job.required_skills or [],
+        "language_requirements": job.language_requirements or [],
+        "visa_sponsorship_status": job.visa_sponsorship_status,
+        "visa_evidence": job.visa_evidence,
+        "relocation_status": job.relocation_status,
+        "relocation_evidence": job.relocation_evidence,
+        "international_eligibility": job.international_eligibility,
+        "posting_date": job.posting_date.isoformat() if job.posting_date else None,
+        "availability_status": job.availability_status,
+        "verification_status": job.verification_status,
+        "primary_application_url": job.primary_application_url,
+        "primary_source_name": job.primary_source_name,
+        "sources": sources,
+        "source_count": len(job.source_records) or 1,
+        "salary_display": salary_display,
+        "salary": salary_obj,
+        "compatibility": compat,
+        "summary": (job.description or "")[:240],
+    }
+
+    if include_details:
+        verif = job.verifications[-1] if job.verifications else None
+        data["description"] = job.description
+        data["source_records"] = [
+            {
+                "id": sr.id,
+                "source_name": sr.source_name,
+                "external_job_id": sr.external_job_id,
+                "original_title": sr.original_title,
+                "original_salary": sr.original_salary,
+                "original_location": sr.original_location,
+                "original_posting_date": sr.original_posting_date.isoformat() if sr.original_posting_date else None,
+                "original_url": sr.original_url,
+                "source_application_url": sr.source_application_url,
+                "source_status": sr.source_status,
+                "duplicate_match_score": sr.duplicate_match_score,
+                "first_discovered_at": sr.first_discovered_at.isoformat() if sr.first_discovered_at else None,
+                "last_checked_at": sr.last_checked_at.isoformat() if sr.last_checked_at else None,
+            }
+            for sr in job.source_records
+        ]
+        data["verification"] = {
+            "status": verif.verification_status if verif else job.verification_status,
+            "evidence": verif.verification_evidence if verif else [],
+            "risk_indicators": verif.risk_indicators if verif else [],
+            "confidence_level": verif.confidence_level if verif else "LOW",
+            "explanation": verif.explanation if verif else "Not yet verified.",
+            "verified_at": verif.verified_at.isoformat() if verif and verif.verified_at else None,
+        }
+    return data
+
+
+def _get_active_resume_skills(db: Session, user: Optional[User]) -> list[str]:
+    if not user:
+        return []
+    r = db.query(Resume).filter_by(user_id=user.id, is_active=True).order_by(Resume.uploaded_at.desc()).first()
+    return (r.explicit_skills or []) if r else []
+
+
+# ---------------------------------------------------------------------------
+# Health & Sources
+# ---------------------------------------------------------------------------
+@router.get("/health")
+def health(db: Session = Depends(get_db)):
+    job_count = db.query(func.count(Job.id)).scalar() or 0
+    return {"status": "ok", "jobs_indexed": job_count, "llm_provider": get_settings().LLM_PROVIDER}
+
+
+@router.get("/sources")
+def list_sources(db: Session = Depends(get_db)):
+    ensure_connectors_seeded(db)
+    conns = db.query(ConnectorRegistry).order_by(ConnectorRegistry.name).all()
+    runs = db.query(CollectionRun).order_by(CollectionRun.started_at.desc()).limit(12).all()
+    return {
+        "connectors": [
+            {
+                "name": c.name,
+                "provider_name": c.provider_name,
+                "base_url": c.base_url,
+                "access_method": c.access_method,
+                "supported_scope": c.supported_scope,
+                "status": c.status,
+                "enabled": c.enabled,
+                "last_successful_collection": c.last_successful_collection.isoformat() if c.last_successful_collection else None,
+                "last_failure": c.last_failure,
+                "total_fetched": c.total_fetched,
+            }
+            for c in conns
+        ],
+        "recent_runs": [
+            {
+                "connector_name": r.connector_name,
+                "status": r.status,
+                "fetched_count": r.fetched_count,
+                "created_count": r.created_count,
+                "consolidated_count": r.consolidated_count,
+                "error_message": r.error_message,
+                "started_at": r.started_at.isoformat() if r.started_at else None,
+            }
+            for r in runs
+        ],
+    }
+
+
+@router.post("/sources/sync")
+async def trigger_sync(limit_per_source: int = Query(default=30, ge=5, le=100), db: Session = Depends(get_db)):
+    results = await sync_all_sources(db, limit_per_source=limit_per_source)
+    return {"synced_at": datetime.now(timezone.utc).isoformat(), "results": results}
+
+
+# ---------------------------------------------------------------------------
+# Auth & User Preferences
+# ---------------------------------------------------------------------------
+@router.post("/auth/register", status_code=201)
+def register(body: RegisterIn, db: Session = Depends(get_db)):
+    email = body.email.lower().strip()
+    if db.query(User).filter_by(email=email).first():
+        raise HTTPException(status_code=409, detail="Email already registered")
+    user = User(name=body.name.strip(), email=email, password_hash=hash_password(body.password))
+    db.add(user)
+    db.flush()
+    db.add(UserPreference(user_id=user.id))
+    db.commit()
+    token = create_access_token(user.id, user.role)
+    return {"access_token": token, "token_type": "bearer", "user": {"id": user.id, "name": user.name, "email": user.email, "role": user.role}}
+
+
+@router.post("/auth/login")
+def login(body: LoginIn, db: Session = Depends(get_db)):
+    email = body.email.lower().strip()
+    user = db.query(User).filter_by(email=email).first()
+    if not user or not verify_password(body.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = create_access_token(user.id, user.role)
+    return {"access_token": token, "token_type": "bearer", "user": {"id": user.id, "name": user.name, "email": user.email, "role": user.role}}
+
+
+@router.get("/users/me")
+def get_me(user: User = Depends(get_current_user)):
+    return {"id": user.id, "name": user.name, "email": user.email, "role": user.role, "created_at": user.created_at.isoformat()}
+
+
+@router.get("/preferences")
+def get_preferences(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    pref = db.query(UserPreference).filter_by(user_id=user.id).first()
+    if not pref:
+        pref = UserPreference(user_id=user.id)
+        db.add(pref)
+        db.commit()
+    return {
+        "preferred_countries": pref.preferred_countries,
+        "preferred_locations": pref.preferred_locations,
+        "preferred_job_categories": pref.preferred_job_categories,
+        "preferred_roles": pref.preferred_roles,
+        "preferred_skills": pref.preferred_skills,
+        "salary_minimum": pref.salary_minimum,
+        "salary_maximum": pref.salary_maximum,
+        "preferred_currency": pref.preferred_currency,
+        "employment_types": pref.employment_types,
+        "work_arrangements": pref.work_arrangements,
+        "experience_level": pref.experience_level,
+        "default_job_age_days": pref.default_job_age_days,
+    }
+
+
+@router.put("/preferences")
+def update_preferences(body: PreferenceIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    pref = db.query(UserPreference).filter_by(user_id=user.id).first()
+    if not pref:
+        pref = UserPreference(user_id=user.id)
+        db.add(pref)
+    for k, v in body.model_dump().items():
+        setattr(pref, k, v)
+    db.commit()
+    return {"status": "updated"}
+
+
+# ---------------------------------------------------------------------------
+# Jobs & Search (Resume-Independent!)
+# ---------------------------------------------------------------------------
+@router.get("/jobs")
+def list_jobs(
+    q: Optional[str] = None,
+    country: Optional[str] = None,
+    category: Optional[str] = None,
+    work_arrangement: Optional[str] = None,
+    employment_type: Optional[str] = None,
+    experience_level: Optional[str] = None,
+    source: Optional[str] = None,
+    verification_status: Optional[str] = None,
+    visa_only: bool = False,
+    relocation_only: bool = False,
+    max_age_days: int = Query(default=30, ge=1, le=365),
+    min_salary_usd: Optional[float] = None,
+    sort: str = Query(default="recent"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    query = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter(Job.availability_status == "ACTIVE")
+    )
+
+    if q:
+        like = f"%{q.strip()}%"
+        query = query.join(Company, Job.company_id == Company.id).filter(
+            or_(Job.normalized_title.ilike(like), Job.description.ilike(like), Company.name.ilike(like))
+        )
+    if country:
+        query = query.filter(Job.country.ilike(f"%{country.strip()}%"))
+    if category:
+        query = query.filter(Job.job_category.ilike(f"%{category.strip()}%"))
+    if work_arrangement:
+        query = query.filter(Job.work_arrangement == work_arrangement.upper())
+    if employment_type:
+        query = query.filter(Job.employment_type.ilike(f"%{employment_type.strip()}%"))
+    if experience_level:
+        query = query.filter(Job.experience_level.ilike(f"%{experience_level.strip()}%"))
+    if source:
+        query = query.filter(Job.primary_source_name.ilike(f"%{source.strip()}%"))
+    if verification_status:
+        query = query.filter(Job.verification_status == verification_status.upper())
+    if visa_only:
+        query = query.filter(Job.visa_sponsorship_status == "EXPLICITLY_MENTIONED")
+    if relocation_only:
+        query = query.filter(Job.relocation_status == "EXPLICITLY_MENTIONED")
+    if max_age_days < 365:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
+        query = query.filter(or_(Job.posting_date >= cutoff, Job.posting_date.is_(None)))
+    if min_salary_usd is not None:
+        query = query.join(SalaryRecord, SalaryRecord.job_id == Job.id).filter(
+            or_(SalaryRecord.normalized_annual_usd_max >= min_salary_usd, SalaryRecord.normalized_annual_usd_min >= min_salary_usd)
+        )
+
+    total = query.count()
+    if sort == "recent":
+        query = query.order_by(Job.posting_date.desc().nullslast(), Job.created_at.desc())
+    else:
+        query = query.order_by(Job.created_at.desc())
+
+    rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    resume_skills = _get_active_resume_skills(db, user)
+    items = [_serialize_job(j, resume_skills=resume_skills) for j in rows]
+    if sort == "match" and resume_skills:
+        items.sort(key=lambda x: (x["compatibility"]["score"] if x.get("compatibility") else -1), reverse=True)
+
+    return {"items": items, "total": total, "page": page, "page_size": page_size, "resume_personalized": bool(resume_skills)}
+
+
+@router.get("/search/parse")
+def parse_search(query: str = Query(min_length=2)):
+    return {"query": query, "filters": parse_nl_search_query(query)}
+
+
+@router.get("/jobs/{job_id}")
+def get_job_detail(
+    job_id: str,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    job = (
+        db.query(Job)
+        .options(
+            joinedload(Job.company),
+            joinedload(Job.source_records),
+            joinedload(Job.verifications),
+            joinedload(Job.salary_records),
+        )
+        .filter_by(id=job_id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    resume_skills = _get_active_resume_skills(db, user)
+    return _serialize_job(job, include_details=True, resume_skills=resume_skills)
+
+
+# ---------------------------------------------------------------------------
+# Companies
+# ---------------------------------------------------------------------------
+@router.get("/companies")
+def list_companies(q: Optional[str] = None, page: int = 1, page_size: int = 24, db: Session = Depends(get_db)):
+    query = db.query(Company)
+    if q:
+        query = query.filter(Company.name.ilike(f"%{q.strip()}%"))
+    total = query.count()
+    companies = query.order_by(Company.name).offset((page - 1) * page_size).limit(page_size).all()
+    items = []
+    for c in companies:
+        active_jobs = db.query(func.count(Job.id)).filter(Job.company_id == c.id, Job.availability_status == "ACTIVE").scalar() or 0
+        items.append({
+            "id": c.id,
+            "name": c.name,
+            "industry": c.industry,
+            "official_website": c.official_website,
+            "career_page_url": c.career_page_url,
+            "logo_url": c.logo_url,
+            "active_jobs_count": active_jobs,
+            "source_attribution": c.source_attribution,
+        })
+    return {"items": items, "total": total, "page": page}
+
+
+@router.get("/companies/{company_id}")
+def get_company_detail(company_id: str, db: Session = Depends(get_db)):
+    c = db.query(Company).filter_by(id=company_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Company not found")
+    jobs = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter_by(company_id=c.id)
+        .order_by(Job.posting_date.desc().nullslast())
+        .all()
+    )
+    return {
+        "id": c.id,
+        "name": c.name,
+        "industry": c.industry,
+        "official_website": c.official_website,
+        "career_page_url": c.career_page_url,
+        "headquarters": c.headquarters,
+        "company_size": c.company_size,
+        "description": c.description,
+        "logo_url": c.logo_url,
+        "source_attribution": c.source_attribution,
+        "reviews_notice": "No verified third-party employee review connector is currently configured; reviews are not fabricated.",
+        "jobs": [_serialize_job(j) for j in jobs],
+    }
+
+
+@router.post("/companies/{company_id}/follow")
+def toggle_follow_company(company_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    c = db.query(Company).filter_by(id=company_id).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="Company not found")
+    existing = db.query(FollowedCompany).filter_by(user_id=user.id, company_id=company_id).first()
+    if existing:
+        db.delete(existing)
+        db.commit()
+        return {"following": False}
+    db.add(FollowedCompany(user_id=user.id, company_id=company_id))
+    db.commit()
+    return {"following": True}
+
+
+# ---------------------------------------------------------------------------
+# Saved Jobs & Applications
+# ---------------------------------------------------------------------------
+@router.get("/saved-jobs")
+def get_saved_jobs(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(SavedJob).filter_by(user_id=user.id).order_by(SavedJob.created_at.desc()).all()
+    job_ids = [r.job_id for r in rows]
+    if not job_ids:
+        return {"items": []}
+    jobs = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter(Job.id.in_(job_ids))
+        .all()
+    )
+    return {"items": [_serialize_job(j) for j in jobs]}
+
+
+@router.post("/saved-jobs/{job_id}")
+def toggle_saved_job(job_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not db.query(Job).filter_by(id=job_id).first():
+        raise HTTPException(status_code=404, detail="Job not found")
+    existing = db.query(SavedJob).filter_by(user_id=user.id, job_id=job_id).first()
+    if existing:
+        db.delete(existing)
+        db.commit()
+        return {"saved": False}
+    db.add(SavedJob(user_id=user.id, job_id=job_id))
+    db.commit()
+    return {"saved": True}
+
+
+@router.get("/applications")
+def list_applications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    apps = db.query(Application).filter_by(user_id=user.id).order_by(Application.updated_at.desc()).all()
+    out = []
+    for a in apps:
+        job = db.query(Job).options(joinedload(Job.company)).filter_by(id=a.job_id).first()
+        out.append({
+            "id": a.id,
+            "job_id": a.job_id,
+            "job_title": job.normalized_title if job else "Archived Job",
+            "company": job.company.name if job and job.company else "Unknown",
+            "status": a.status,
+            "application_date": a.application_date.isoformat() if a.application_date else None,
+            "application_url": a.application_url or (job.primary_application_url if job else None),
+            "interview_date": a.interview_date.isoformat() if a.interview_date else None,
+            "interview_notes": a.interview_notes,
+            "follow_up_date": a.follow_up_date.isoformat() if a.follow_up_date else None,
+            "notes": a.notes,
+            "updated_at": a.updated_at.isoformat() if a.updated_at else None,
+        })
+    return {"items": out}
+
+
+@router.post("/applications")
+def upsert_application(body: ApplicationUpsertIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    st = body.status.upper()
+    if st not in ALLOWED_APP_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Invalid status. Allowed: {sorted(ALLOWED_APP_STATUSES)}")
+    job = db.query(Job).filter_by(id=body.job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    app = db.query(Application).filter_by(user_id=user.id, job_id=body.job_id).first()
+    now = datetime.now(timezone.utc)
+    if not app:
+        app = Application(
+            user_id=user.id,
+            job_id=body.job_id,
+            status=st,
+            application_date=now if st == "APPLIED" else None,
+            application_source=job.primary_source_name,
+            application_url=job.primary_application_url,
+            notes=body.notes,
+            interview_date=body.interview_date,
+            interview_notes=body.interview_notes,
+            follow_up_date=body.follow_up_date,
+        )
+        db.add(app)
+    else:
+        app.status = st
+        if st == "APPLIED" and not app.application_date:
+            app.application_date = now
+        if body.notes is not None:
+            app.notes = body.notes
+        if body.interview_date is not None:
+            app.interview_date = body.interview_date
+        if body.interview_notes is not None:
+            app.interview_notes = body.interview_notes
+        if body.follow_up_date is not None:
+            app.follow_up_date = body.follow_up_date
+    db.commit()
+    return {"id": app.id, "status": app.status}
+
+
+@router.delete("/applications/{app_id}")
+def delete_application(app_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    app = db.query(Application).filter_by(id=app_id, user_id=user.id).first()
+    if not app:
+        raise HTTPException(status_code=404, detail="Application not found")
+    db.delete(app)
+    db.commit()
+    return {"deleted": True}
+
+
+# ---------------------------------------------------------------------------
+# Optional Resume Intelligence
+# ---------------------------------------------------------------------------
+@router.post("/resumes/upload")
+async def upload_resume(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    fname = file.filename or "resume.pdf"
+    ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+    if ext not in {"pdf", "docx"}:
+        raise HTTPException(status_code=400, detail="Only PDF and DOCX files are supported.")
+    content = await file.read()
+    max_bytes = get_settings().MAX_UPLOAD_MB * 1024 * 1024
+    if len(content) > max_bytes:
+        raise HTTPException(status_code=400, detail=f"File exceeds {get_settings().MAX_UPLOAD_MB} MB limit.")
+
+    try:
+        text = extract_text_from_bytes(content, ext)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not parse resume: {exc}")
+
+    analysis = analyze_resume_text(text)
+    safe_name = f"{user.id}_{uuid.uuid4().hex[:8]}.{ext}"
+    fpath = get_settings().upload_path / safe_name
+    fpath.write_bytes(content)
+
+    # Mark previous resumes inactive (version preserved)
+    db.query(Resume).filter_by(user_id=user.id).update({"is_active": False})
+    r = Resume(
+        user_id=user.id,
+        filename=fname[:255],
+        file_type=ext,
+        file_path=str(fpath),
+        extracted_text=text[:30000],
+        structured_profile=analysis["structured_profile"],
+        explicit_skills=analysis["explicit_skills"],
+        inferred_skills=analysis["inferred_skills"],
+        summary=analysis["summary"],
+        is_active=True,
+        processed_at=datetime.now(timezone.utc),
+    )
+    db.add(r)
+    db.commit()
+    return {
+        "id": r.id,
+        "filename": r.filename,
+        "summary": r.summary,
+        "explicit_skills": r.explicit_skills,
+        "inferred_skills": r.inferred_skills,
+        "structured_profile": r.structured_profile,
+    }
+
+
+@router.get("/resumes")
+def list_resumes(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(Resume).filter_by(user_id=user.id).order_by(Resume.uploaded_at.desc()).all()
+    return {
+        "items": [
+            {
+                "id": r.id,
+                "filename": r.filename,
+                "file_type": r.file_type,
+                "summary": r.summary,
+                "explicit_skills": r.explicit_skills,
+                "inferred_skills": r.inferred_skills,
+                "structured_profile": r.structured_profile,
+                "is_active": r.is_active,
+                "uploaded_at": r.uploaded_at.isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.delete("/resumes/{resume_id}")
+def delete_resume(resume_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    r = db.query(Resume).filter_by(id=resume_id, user_id=user.id).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="Resume not found")
+    db.delete(r)
+    db.commit()
+    return {"deleted": True, "note": "General job discovery remains unaffected."}
+
+
+# ---------------------------------------------------------------------------
+# Notifications & Saved Searches
+# ---------------------------------------------------------------------------
+@router.get("/notifications")
+def list_notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(Notification).filter_by(user_id=user.id).order_by(Notification.created_at.desc()).limit(50).all()
+    return {
+        "items": [
+            {
+                "id": n.id,
+                "type": n.notification_type,
+                "title": n.title,
+                "message": n.message,
+                "related_job_id": n.related_job_id,
+                "is_read": n.is_read,
+                "created_at": n.created_at.isoformat(),
+            }
+            for n in rows
+        ]
+    }
+
+
+@router.get("/saved-searches")
+def list_saved_searches(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.query(SavedSearch).filter_by(user_id=user.id).order_by(SavedSearch.created_at.desc()).all()
+    return {"items": [{"id": s.id, "name": s.name, "conditions": s.conditions, "notification_enabled": s.notification_enabled} for s in rows]}
+
+
+@router.post("/saved-searches")
+def create_saved_search(body: SavedSearchIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    s = SavedSearch(user_id=user.id, name=body.name, conditions=body.conditions, notification_enabled=body.notification_enabled)
+    db.add(s)
+    db.commit()
+    return {"id": s.id, "name": s.name}
+
+
+# ---------------------------------------------------------------------------
+# AI Career Assistant
+# ---------------------------------------------------------------------------
+@router.post("/assistant/chat")
+async def assistant_chat(
+    body: AssistantChatIn,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    parsed = parse_nl_search_query(body.message)
+    query = db.query(Job).options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records)).filter(Job.availability_status == "ACTIVE")
+    if parsed.get("q"):
+        kw = parsed["q"].split()[0]
+        query = query.filter(or_(Job.normalized_title.ilike(f"%{kw}%"), Job.description.ilike(f"%{kw}%")))
+    if body.country or parsed.get("country"):
+        query = query.filter(Job.country.ilike(f"%{body.country or parsed['country']}%"))
+    if body.work_arrangement or parsed.get("work_arrangement"):
+        query = query.filter(Job.work_arrangement == (body.work_arrangement or parsed["work_arrangement"]).upper())
+    if parsed.get("visa_only"):
+        query = query.filter(Job.visa_sponsorship_status == "EXPLICITLY_MENTIONED")
+
+    jobs = query.order_by(Job.posting_date.desc().nullslast()).limit(12).all()
+    serialized = [_serialize_job(j) for j in jobs]
+    resume_skills = _get_active_resume_skills(db, user)
+    res = await generate_assistant_reply(body.message, serialized, resume_skills)
+    return {**res, "parsed_filters": parsed, "referenced_jobs": serialized[:6]}
+
+
+# ---------------------------------------------------------------------------
+# Real Database-Driven Dashboard Analytics
+# ---------------------------------------------------------------------------
+@router.get("/dashboard/analytics")
+def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = Depends(get_current_user_optional)):
+    total_jobs = db.query(func.count(Job.id)).scalar() or 0
+    active_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE").scalar() or 0
+    cutoff_15 = datetime.now(timezone.utc) - timedelta(days=15)
+    recent_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.posting_date >= cutoff_15).scalar() or 0
+    total_companies = db.query(func.count(Company.id)).scalar() or 0
+    total_sources = db.query(func.count(JobSourceRecord.id)).scalar() or 0
+    visa_jobs = db.query(func.count(Job.id)).filter(Job.visa_sponsorship_status == "EXPLICITLY_MENTIONED").scalar() or 0
+    with_salary = db.query(func.count(SalaryRecord.id)).scalar() or 0
+
+    by_country = [
+        {"name": name or "Unknown", "count": cnt}
+        for name, cnt in db.query(Job.country, func.count(Job.id)).group_by(Job.country).order_by(func.count(Job.id).desc()).limit(8).all()
+    ]
+    by_category = [
+        {"name": name or "General", "count": cnt}
+        for name, cnt in db.query(Job.job_category, func.count(Job.id)).group_by(Job.job_category).order_by(func.count(Job.id).desc()).limit(8).all()
+    ]
+    by_source = [
+        {"name": name, "count": cnt}
+        for name, cnt in db.query(JobSourceRecord.source_name, func.count(JobSourceRecord.id)).group_by(JobSourceRecord.source_name).order_by(func.count(JobSourceRecord.id).desc()).all()
+    ]
+    by_verification = [
+        {"name": name, "count": cnt}
+        for name, cnt in db.query(Job.verification_status, func.count(Job.id)).group_by(Job.verification_status).all()
+    ]
+
+    user_stats = {"saved_jobs": 0, "applications": 0, "interviews": 0, "offers": 0}
+    if user:
+        user_stats["saved_jobs"] = db.query(func.count(SavedJob.id)).filter_by(user_id=user.id).scalar() or 0
+        user_stats["applications"] = db.query(func.count(Application.id)).filter(Application.user_id == user.id, Application.status.in_(["APPLIED", "ASSESSMENT", "INTERVIEW", "SELECTED"])).scalar() or 0
+        user_stats["interviews"] = db.query(func.count(Application.id)).filter_by(user_id=user.id, status="INTERVIEW").scalar() or 0
+        user_stats["offers"] = db.query(func.count(Application.id)).filter_by(user_id=user.id, status="SELECTED").scalar() or 0
+
+    return {
+        "totals": {
+            "total_jobs": total_jobs,
+            "active_jobs": active_jobs,
+            "recent_15d_jobs": recent_jobs,
+            "total_companies": total_companies,
+            "total_source_records": total_sources,
+            "visa_sponsored_jobs": visa_jobs,
+            "jobs_with_salary": with_salary,
+        },
+        "user_stats": user_stats,
+        "by_country": by_country,
+        "by_category": by_category,
+        "by_source": by_source,
+        "by_verification": by_verification,
+    }
