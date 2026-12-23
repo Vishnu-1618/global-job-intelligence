@@ -259,16 +259,71 @@ def classify_category(title: str, raw_category: str = "") -> str:
 
 
 def classify_experience(title: str, description: str = "") -> str:
-    low = f"{title} {description[:500]}".lower()
-    if any(k in low for k in ["intern", "internship", "graduate", "fresher", "trainee", "werkstudent"]):
-        return "INTERN_OR_ENTRY"
-    if any(k in low for k in ["junior", "jr.", "entry level", "entry-level", "associate"]):
-        return "ENTRY"
-    if any(k in low for k in ["staff", "principal", "director", "vp ", "head of", "architect"]):
-        return "LEAD"
-    if any(k in low for k in ["senior", "sr.", "sr ", "lead "]):
-        return "SENIOR"
-    return "MID"
+    """Evidence-based granular experience classification. Never labels 3-5+ yr roles as fresher."""
+    tlow = (title or "").lower()
+    dlow = f"{tlow} {(description or '')[:1200].lower()}"
+
+    # Check explicit higher experience first in title/description to avoid false fresher labels
+    if re.search(r"\b(staff|principal|director|vp\b|vice president|head of|distinguished)\b", tlow):
+        return "5_PLUS_YEARS"
+    if re.search(r"\b(senior|sr\.?|lead)\b", tlow):
+        return "3_5_YEARS" if re.search(r"\b(3|4)\s*[-–to]+\s*5\s*\+?\s*years?\b", dlow) else "5_PLUS_YEARS"
+
+    # Explicit fresher / intern / graduate indicators
+    if re.search(r"\b(intern|internship|co-op|werkstudent|summer analyst)\b", tlow):
+        return "INTERNSHIP"
+    if re.search(r"\b(graduate trainee|management trainee|campus hire|new grad|graduate engineer|apprentice)\b", dlow):
+        return "GRADUATE_TRAINEE"
+    if re.search(r"\b(fresher|no experience|fresh graduate|0\s*[-–to]+\s*0\s*years?)\b", dlow):
+        return "FRESHER"
+    if re.search(r"\b(0\s*[-–to]+\s*1\s*years?|up to 1 year|less than 1 year)\b", dlow):
+        return "0_1_YEARS"
+    if re.search(r"\b(junior|jr\.?|entry[\s-]level|associate)\b", tlow):
+        return "ENTRY_LEVEL"
+    if re.search(r"\b(1\s*[-–to]+\s*2\s*years?|1\+\s*years?)\b", dlow):
+        return "1_2_YEARS"
+    if re.search(r"\b(2\s*[-–to]+\s*3\s*years?|2\+\s*years?)\b", dlow):
+        return "2_3_YEARS"
+    if re.search(r"\b(3\s*[-–to]+\s*5\s*years?|3\+\s*years?|4\+\s*years?)\b", dlow):
+        return "3_5_YEARS"
+    if re.search(r"\b([5-9]|1[0-5])\+\s*years?\b", dlow):
+        return "5_PLUS_YEARS"
+    return "2_3_YEARS"
+
+
+FRESHER_LEVELS = {"FRESHER", "INTERNSHIP", "GRADUATE_TRAINEE", "ENTRY_LEVEL", "0_1_YEARS"}
+
+EXPERIENCE_LABELS = {
+    "FRESHER": "Fresher / No Experience",
+    "INTERNSHIP": "Internship",
+    "GRADUATE_TRAINEE": "Graduate / Trainee",
+    "ENTRY_LEVEL": "Entry Level",
+    "0_1_YEARS": "0–1 Years",
+    "1_2_YEARS": "1–2 Years",
+    "2_3_YEARS": "2–3 Years",
+    "3_5_YEARS": "3–5 Years",
+    "5_PLUS_YEARS": "5+ Years",
+    "INTERN_OR_ENTRY": "Entry / Intern",
+    "ENTRY": "Entry Level",
+    "MID": "2–3 Years",
+    "SENIOR": "3–5 Years",
+    "LEAD": "5+ Years",
+}
+
+
+def fresher_eligibility_info(exp_level: str, title: str = "") -> tuple[bool, str | None]:
+    lvl = (exp_level or "").upper()
+    if lvl in {"FRESHER", "INTERN_OR_ENTRY"}:
+        return (True, "Explicitly mentions fresher / no-experience eligibility.")
+    if lvl == "INTERNSHIP":
+        return (True, "Title indicates an internship / student opportunity.")
+    if lvl == "GRADUATE_TRAINEE":
+        return (True, "Title indicates a graduate / trainee / new-grad program.")
+    if lvl in {"ENTRY_LEVEL", "ENTRY"}:
+        return (True, f"Classified as entry-level / junior ({title[:40]}).")
+    if lvl == "0_1_YEARS":
+        return (True, "Listing mentions 0–1 years experience requirement.")
+    return (False, None)
 
 
 def infer_country(location: str | None, remote: bool = False) -> tuple[str, Optional[str]]:
@@ -395,6 +450,14 @@ def parse_salary(raw_salary: str | None, salary_min: Optional[float] = None, sal
     usd_min = round(smin * mult * fx, 0) if smin is not None else None
     usd_max = round(smax * mult * fx, 0) if smax is not None else None
 
+    if not raw:
+        if curr == "INR" and per == "ANNUAL" and (smax or smin or 0) >= 100000:
+            lmin = round((smin or 0) / 100000, 1)
+            lmax = round((smax or smin or 0) / 100000, 1)
+            raw = f"₹{lmin}–{lmax} LPA" if smin and smax and smin != smax else f"₹{lmax} LPA"
+        else:
+            raw = f"{curr} {int(smin or 0):,}–{int(smax or smin or 0):,} ({per})"
+
     return {
         "salary_min": smin,
         "salary_max": smax,
@@ -403,7 +466,7 @@ def parse_salary(raw_salary: str | None, salary_min: Optional[float] = None, sal
         "salary_type": "OFFICIAL_EMPLOYER_DISCLOSED",
         "normalized_annual_usd_min": usd_min,
         "normalized_annual_usd_max": usd_max,
-        "raw_text": raw or f"{curr} {smin or ''}-{smax or ''} ({per})",
+        "raw_text": raw,
         "confidence_level": "HIGH",
         "evidence_note": f"Extracted from published source listing metadata. USD comparison uses reference FX rate ({curr}->USD={fx}).",
     }
@@ -459,11 +522,11 @@ def evaluate_verification(title: str, description: str, company_name: str, sourc
         status = "SUSPICIOUS"
         confidence = "MEDIUM"
         explanation = "Flagged SUSPICIOUS due to risk indicators found in listing content. Review carefully before applying."
-    elif https_ok and company_name and source_name in {"Greenhouse", "Greenhouse India", "Stripe Careers", "GitLab Careers"}:
+    elif https_ok and company_name and source_name in {"Greenhouse", "Greenhouse India", "Ashby", "Lever", "Stripe Careers", "GitLab Careers"}:
         status = "VERIFIED"
         confidence = "HIGH"
         explanation = (
-            f"Collected directly from the employer's official public Greenhouse career board (`{source_name}`) "
+            f"Collected directly from the employer's official public ATS career board (`{source_name}`) "
             "with a valid HTTPS application link."
         )
     elif https_ok and company_name and source_name in {"Remotive", "Arbeitnow", "Jobicy", "Jobicy India", "Jobicy Global", "Himalayas", "The Muse"}:

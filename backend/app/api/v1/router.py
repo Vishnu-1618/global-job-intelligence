@@ -34,9 +34,13 @@ from app.models.entities import (
     UserPreference,
 )
 from app.services.intelligence import (
+    EXPERIENCE_LABELS,
+    FRESHER_LEVELS,
     classify_category,
+    classify_experience,
     detect_listing_language,
     evaluate_verification,
+    fresher_eligibility_info,
     infer_country,
     normalize_country_query,
     parse_nl_search_query,
@@ -164,6 +168,7 @@ def _serialize_job(job: Job, include_details: bool = False, resume_skills: Optio
 
     sources = sorted({sr.source_name for sr in job.source_records}) if job.source_records else [job.primary_source_name]
     compat = score_job_compatibility(resume_skills or [], job.required_skills or [], job.normalized_title) if resume_skills else None
+    is_fresher, fresher_reason = fresher_eligibility_info(job.experience_level, job.normalized_title)
 
     data = {
         "id": job.id,
@@ -178,6 +183,9 @@ def _serialize_job(job: Job, include_details: bool = False, resume_skills: Optio
         "employment_type": job.employment_type,
         "work_arrangement": job.work_arrangement,
         "experience_level": job.experience_level,
+        "experience_label": EXPERIENCE_LABELS.get(job.experience_level, job.experience_level),
+        "fresher_eligible": is_fresher,
+        "fresher_reason": fresher_reason,
         "skills": job.required_skills or [],
         "language_requirements": job.language_requirements or [],
         "listing_language": detect_listing_language(f"{job.normalized_title} {job.description}"),
@@ -383,9 +391,11 @@ def list_jobs(
     verification_status: Optional[str] = None,
     visa_only: bool = False,
     relocation_only: bool = False,
+    fresher_only: bool = False,
+    salary_disclosed: bool = False,
     max_age_days: int = Query(default=30, ge=1, le=365),
     min_salary_usd: Optional[float] = None,
-    sort: str = Query(default="india_first"),
+    sort: str = Query(default="fresher_first"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -430,6 +440,10 @@ def list_jobs(
         query = query.filter(Job.employment_type.ilike(f"%{employment_type.strip()}%"))
     if experience_level:
         query = query.filter(Job.experience_level.ilike(f"%{experience_level.strip()}%"))
+    if fresher_only:
+        query = query.filter(Job.experience_level.in_(list(FRESHER_LEVELS | {"INTERN_OR_ENTRY", "ENTRY"})))
+    if salary_disclosed:
+        query = query.join(SalaryRecord, SalaryRecord.job_id == Job.id)
     if source:
         query = query.filter(Job.primary_source_name.ilike(f"%{source.strip()}%"))
     if verification_status:
@@ -448,12 +462,21 @@ def list_jobs(
 
     total = query.count()
     resume_skills = _get_active_resume_skills(db, user)
-    if sort == "india_first":
+    if sort in {"fresher_first", "india_first"}:
         all_rows = query.order_by(Job.posting_date.desc().nullslast(), Job.created_at.desc()).all()
-        all_rows.sort(
-            key=lambda j: _location_tier(j.country, j.normalized_location, j.work_arrangement)[0],
-            reverse=True,
-        )
+        if sort == "fresher_first":
+            all_rows.sort(
+                key=lambda j: (
+                    1 if fresher_eligibility_info(j.experience_level, j.normalized_title)[0] else 0,
+                    _location_tier(j.country, j.normalized_location, j.work_arrangement)[0],
+                ),
+                reverse=True,
+            )
+        else:
+            all_rows.sort(
+                key=lambda j: _location_tier(j.country, j.normalized_location, j.work_arrangement)[0],
+                reverse=True,
+            )
         start = (page - 1) * page_size
         rows = all_rows[start:start + page_size]
         items = [_serialize_job(j, resume_skills=resume_skills) for j in rows]
@@ -841,7 +864,19 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
     total_jobs = db.query(func.count(Job.id)).scalar() or 0
     active_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE").scalar() or 0
     cutoff_15 = datetime.now(timezone.utc) - timedelta(days=15)
+    cutoff_7 = datetime.now(timezone.utc) - timedelta(days=7)
+    cutoff_24h = datetime.now(timezone.utc) - timedelta(hours=24)
     recent_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.posting_date >= cutoff_15).scalar() or 0
+    jobs_7d = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.posting_date >= cutoff_7).scalar() or 0
+    jobs_24h = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.posting_date >= cutoff_24h).scalar() or 0
+    fresher_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_LEVELS | {"INTERN_OR_ENTRY", "ENTRY"}))).scalar() or 0
+    internships = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.experience_level == "INTERNSHIP").scalar() or 0
+    india_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.country == "India").scalar() or 0
+    remote_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.work_arrangement == "REMOTE").scalar() or 0
+    by_experience = [
+        {"name": EXPERIENCE_LABELS.get(lvl, lvl), "count": cnt}
+        for lvl, cnt in db.query(Job.experience_level, func.count(Job.id)).group_by(Job.experience_level).order_by(func.count(Job.id).desc()).all()
+    ]
     total_companies = db.query(func.count(Company.id)).scalar() or 0
     total_sources = db.query(func.count(JobSourceRecord.id)).scalar() or 0
     visa_jobs = db.query(func.count(Job.id)).filter(Job.visa_sponsorship_status == "EXPLICITLY_MENTIONED").scalar() or 0
@@ -876,6 +911,12 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
             "total_jobs": total_jobs,
             "active_jobs": active_jobs,
             "recent_15d_jobs": recent_jobs,
+            "jobs_7d": jobs_7d,
+            "jobs_24h": jobs_24h,
+            "fresher_jobs": fresher_jobs,
+            "internships": internships,
+            "india_jobs": india_jobs,
+            "remote_jobs": remote_jobs,
             "total_companies": total_companies,
             "total_source_records": total_sources,
             "visa_sponsored_jobs": visa_jobs,
@@ -886,6 +927,7 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
         "by_category": by_category,
         "by_source": by_source,
         "by_verification": by_verification,
+        "by_experience": by_experience,
     }
 
 
@@ -911,15 +953,17 @@ def reprocess_jobs(db: Session = Depends(get_db)):
     for j in jobs:
         new_country, new_city = infer_country(j.normalized_location, j.work_arrangement == "REMOTE")
         new_cat = classify_category(j.normalized_title, j.job_category)
+        new_exp = classify_experience(j.normalized_title, j.description)
         verif = evaluate_verification(
             j.normalized_title, j.description, j.company.name if j.company else "Unknown",
             j.primary_source_name, j.primary_application_url, j.posting_date,
         )
-        changed = (j.country != new_country or j.job_category != new_cat or j.verification_status != verif["verification_status"])
+        changed = (j.country != new_country or j.job_category != new_cat or j.experience_level != new_exp or j.verification_status != verif["verification_status"])
         j.country = new_country[:100]
         if new_city:
             j.city = new_city[:120]
         j.job_category = new_cat[:100]
+        j.experience_level = new_exp
         j.verification_status = verif["verification_status"]
         j.availability_status = "EXPIRED" if verif["verification_status"] == "EXPIRED" else "ACTIVE"
         if j.verifications:

@@ -65,6 +65,19 @@ export default function JobCard({ job, isSaved, onToggleSave }: Props) {
       <div className="flex flex-wrap items-center gap-1.5">
         <VerificationBadge status={job.verification_status} />
         <VisaBadge status={job.visa_sponsorship_status} />
+        {job.fresher_eligible && (
+          <span
+            className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+            title={job.fresher_reason || 'Suitable for freshers / entry-level applicants'}
+          >
+            ★ {job.experience_label || 'Fresher Eligible'}
+          </span>
+        )}
+        {!job.fresher_eligible && job.experience_label && (
+          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">
+            {job.experience_label}
+          </span>
+        )}
         {job.location_tier === 'TAMIL_NADU' && (
           <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 text-orange-700 border border-orange-200">
             Tamil Nadu Priority

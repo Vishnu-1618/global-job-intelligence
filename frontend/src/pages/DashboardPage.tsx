@@ -3,8 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   Briefcase,
   Building2,
-  ClipboardCheck,
-  Database,
   Globe2,
   Plane,
   RefreshCw,
@@ -64,17 +62,16 @@ export default function DashboardPage() {
   }
 
   const t = data?.totals;
-  const u = data?.user_stats;
 
   const stats = [
     { label: 'Active Global Jobs', value: t?.active_jobs ?? 0, icon: Briefcase, color: 'from-blue-600 to-cyan-500' },
+    { label: 'Fresher-Friendly Jobs', value: t?.fresher_jobs ?? 0, icon: ShieldCheck, color: 'from-emerald-600 to-teal-500' },
+    { label: 'India-Based Jobs', value: t?.india_jobs ?? 0, icon: Globe2, color: 'from-orange-500 to-amber-500' },
+    { label: 'Internships', value: t?.internships ?? 0, icon: Briefcase, color: 'from-violet-600 to-purple-500' },
     { label: 'Recent (Last 15 Days)', value: t?.recent_15d_jobs ?? 0, icon: Globe2, color: 'from-cyan-600 to-teal-500' },
     { label: 'Companies Tracked', value: t?.total_companies ?? 0, icon: Building2, color: 'from-indigo-600 to-violet-500' },
-    { label: 'Source Records Preserved', value: t?.total_source_records ?? 0, icon: Database, color: 'from-violet-600 to-purple-500' },
+    { label: 'Published Salaries', value: t?.jobs_with_salary ?? 0, icon: ShieldCheck, color: 'from-sky-600 to-blue-500' },
     { label: 'Visa Sponsorship Stated', value: t?.visa_sponsored_jobs ?? 0, icon: Plane, color: 'from-blue-500 to-indigo-500' },
-    { label: 'Published Salaries', value: t?.jobs_with_salary ?? 0, icon: ShieldCheck, color: 'from-emerald-600 to-teal-500' },
-    { label: 'Saved Jobs', value: u?.saved_jobs ?? 0, icon: ClipboardCheck, color: 'from-sky-600 to-blue-500' },
-    { label: 'Tracked Applications', value: u?.applications ?? 0, icon: ClipboardCheck, color: 'from-violet-500 to-fuchsia-500' },
   ];
 
   return (

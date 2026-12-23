@@ -89,7 +89,21 @@ DEFAULT_CONNECTORS = [
         "provider_name": "Official Greenhouse India Boards (Okta, MongoDB, Databricks, Twilio, Elastic, Anthropic, Datadog, Coinbase, Figma)",
         "base_url": "https://boards-api.greenhouse.io/v1/boards/",
         "access_method": "OFFICIAL_CAREER_API",
-        "supported_scope": "India-Priority Official Employer Openings (Bengaluru, Hyderabad, Mumbai, Pune, Delhi NCR, Chennai)",
+        "supported_scope": "India-Priority Official Employer Openings",
+    },
+    {
+        "name": "Ashby",
+        "provider_name": "Official Ashby Career Boards (OpenAI, Ramp, Notion, Perplexity, Cohere, LangChain, Supabase)",
+        "base_url": "https://api.ashbyhq.com/posting-api/job-board/",
+        "access_method": "OFFICIAL_CAREER_API",
+        "supported_scope": "AI, Engineering & Fresher/Intern Openings (Global & India)",
+    },
+    {
+        "name": "Lever",
+        "provider_name": "Official Lever Career Boards (Palantir, Zoox)",
+        "base_url": "https://api.lever.co/v0/postings/",
+        "access_method": "OFFICIAL_CAREER_API",
+        "supported_scope": "Software, Data & New-Grad Openings (Global)",
     },
     {
         "name": "The Muse",
@@ -394,6 +408,108 @@ async def fetch_greenhouse_india(limit: int = 50) -> list[dict]:
     return out[:limit]
 
 
+async def fetch_ashby(limit: int = 50) -> list[dict]:
+    """Official public Ashby ATS boards (AI & high-growth companies), prioritizing India + Fresher/Intern roles."""
+    boards = [
+        ("openai", "OpenAI"),
+        ("ramp", "Ramp"),
+        ("notion", "Notion"),
+        ("perplexity", "Perplexity"),
+        ("cohere", "Cohere"),
+        ("langchain", "LangChain"),
+        ("supabase", "Supabase"),
+    ]
+    out: list[dict] = []
+    per_board = max(5, limit // 4)
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        for slug, comp_name in boards:
+            if len(out) >= limit:
+                break
+            try:
+                r = await client.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
+                if r.status_code != 200:
+                    continue
+                jobs = r.json().get("jobs", [])
+                priority = [
+                    j for j in jobs
+                    if any(k in f"{j.get('title','')} {j.get('location','')}".lower()
+                           for k in ("india", "bengaluru", "bangalore", "chennai", "hyderabad", "mumbai",
+                                     "intern", "new grad", "graduate", "junior", "entry", "associate", "fresher"))
+                ]
+                selected = (priority + [j for j in jobs if j not in priority])[:per_board]
+                for it in selected:
+                    if len(out) >= limit:
+                        break
+                    loc_name = it.get("location") or ("Remote" if it.get("isRemote") else "Global")
+                    url = it.get("jobUrl") or it.get("applyUrl") or ""
+                    out.append({
+                        "source_name": "Ashby",
+                        "external_job_id": f"{slug}:{it.get('id') or url}",
+                        "title": it.get("title") or "Untitled Role",
+                        "company": comp_name,
+                        "company_logo": None,
+                        "location": loc_name,
+                        "remote": bool(it.get("isRemote")) or "remote" in loc_name.lower(),
+                        "employment_type": (it.get("employmentType") or "FULL_TIME").upper().replace(" ", "_"),
+                        "raw_category": it.get("department") or it.get("team") or "",
+                        "description": it.get("descriptionPlain") or f"Official {comp_name} career opening ({loc_name}). View full details and apply directly on {comp_name}'s official Ashby career page.",
+                        "raw_salary": None,
+                        "url": url,
+                        "posted_at": _parse_dt(it.get("publishedAt")),
+                        "explicit_visa": None,
+                    })
+            except Exception:
+                continue
+    return out[:limit]
+
+
+async def fetch_lever(limit: int = 35) -> list[dict]:
+    """Official public Lever ATS boards, prioritizing Intern/New-Grad/Entry roles."""
+    boards = [("palantir", "Palantir"), ("zoox", "Zoox")]
+    out: list[dict] = []
+    per_board = max(10, limit // 2)
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        for slug, comp_name in boards:
+            if len(out) >= limit:
+                break
+            try:
+                r = await client.get(f"https://api.lever.co/v0/postings/{slug}?mode=json")
+                if r.status_code != 200 or not isinstance(r.json(), list):
+                    continue
+                jobs = r.json()
+                priority = [
+                    j for j in jobs
+                    if any(k in f"{j.get('text','')} {(j.get('categories') or {}).get('location','')}".lower()
+                           for k in ("intern", "new grad", "graduate", "junior", "entry", "india", "fresher"))
+                ]
+                selected = (priority + [j for j in jobs if j not in priority])[:per_board]
+                for it in selected:
+                    if len(out) >= limit:
+                        break
+                    cats = it.get("categories") or {}
+                    loc_name = cats.get("location") or "Global"
+                    url = it.get("hostedUrl") or it.get("applyUrl") or ""
+                    out.append({
+                        "source_name": "Lever",
+                        "external_job_id": f"{slug}:{it.get('id') or url}",
+                        "title": it.get("text") or "Untitled Role",
+                        "company": comp_name,
+                        "company_logo": None,
+                        "location": loc_name,
+                        "remote": "remote" in loc_name.lower() or str(it.get("workplaceType", "")).lower() == "remote",
+                        "employment_type": (cats.get("commitment") or "FULL_TIME").upper().replace("-", "_").replace(" ", "_"),
+                        "raw_category": cats.get("team") or cats.get("department") or "",
+                        "description": (it.get("descriptionPlain") or f"Official {comp_name} opening ({loc_name}).")[:4000],
+                        "raw_salary": None,
+                        "url": url,
+                        "posted_at": _parse_dt((it.get("createdAt") or 0) / 1000) if it.get("createdAt") else None,
+                        "explicit_visa": None,
+                    })
+            except Exception:
+                continue
+    return out[:limit]
+
+
 FETCHERS = {
     "Remotive": fetch_remotive,
     "Arbeitnow": fetch_arbeitnow,
@@ -403,6 +519,8 @@ FETCHERS = {
     "Himalayas": fetch_himalayas,
     "Greenhouse": fetch_greenhouse,
     "Greenhouse India": fetch_greenhouse_india,
+    "Ashby": fetch_ashby,
+    "Lever": fetch_lever,
     "The Muse": fetch_themuse,
 }
 

@@ -419,6 +419,8 @@ export interface JobFilters {
   experience_level?: string;
   source?: string;
   visa_only?: boolean;
+  fresher_only?: boolean;
+  salary_disclosed?: boolean;
   max_age_days?: number;
   sort?: string;
   page?: number;

@@ -93,7 +93,15 @@ def test_resume_analysis_and_compatibility():
 
 def test_country_normalization_and_negation_verification():
     from app.core.config import Settings
-    from app.services.intelligence import infer_country, normalize_country_query, detect_listing_language
+    from app.services.intelligence import classify_experience, fresher_eligibility_info, infer_country, normalize_country_query, detect_listing_language
+    assert classify_experience("AI / Generative AI Intern") == "INTERNSHIP"
+    assert classify_experience("Graduate Trainee Software Engineer") == "GRADUATE_TRAINEE"
+    assert classify_experience("Python Developer", "Fresher with no experience welcome") == "FRESHER"
+    assert classify_experience("Senior Software Engineer", "5+ years experience") == "5_PLUS_YEARS"
+    assert fresher_eligibility_info("INTERNSHIP", "ML Intern")[0] is True
+    assert fresher_eligibility_info("5_PLUS_YEARS", "Senior Engineer")[0] is False
+    inr = parse_salary(None, 600000, 900000, "INR", "ANNUAL")
+    assert inr is not None and "LPA" in inr["raw_text"]
     assert Settings(DATABASE_URL="postgres://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql+psycopg2://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
     assert Settings(DATABASE_URL="postgresql://u:p@aws-1-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql+psycopg2://u:p@aws-1-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
     assert Settings(DATABASE_URL="postgresql://u:p@db.x.supabase.co:5432/postgres?sslmode=verify-full").normalized_database_url.endswith("sslmode=verify-full")
@@ -144,7 +152,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         src_res = client.get("/api/v1/sources")
         assert src_res.status_code == 200
-        assert len(src_res.json()["connectors"]) == 9
+        assert len(src_res.json()["connectors"]) == 11
 
         nl_res = client.get("/api/v1/search/parse?query=remote+react+jobs+in+Canada")
         assert nl_res.status_code == 200
@@ -152,7 +160,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         adm_res = client.get("/api/v1/admin/overview")
         assert adm_res.status_code == 200
-        assert adm_res.json()["connectors_total"] == 9
+        assert adm_res.json()["connectors_total"] == 11
 
         exp_res = client.post("/api/v1/jobs/expire-stale")
         assert exp_res.status_code == 200

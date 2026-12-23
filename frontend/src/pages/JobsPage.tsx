@@ -17,9 +17,12 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   const [country, setCountry] = useState('');
   const [category, setCategory] = useState('');
   const [workMode, setWorkMode] = useState('');
+  const [expLevel, setExpLevel] = useState('');
+  const [fresherOnly, setFresherOnly] = useState(false);
+  const [salaryOnly, setSalaryOnly] = useState(false);
   const [visaOnly, setVisaOnly] = useState(false);
   const [maxAgeDays, setMaxAgeDays] = useState(15);
-  const [sort, setSort] = useState('india_first');
+  const [sort, setSort] = useState('fresher_first');
 
   const runSearch = async (targetPage = page) => {
     setLoading(true);
@@ -29,6 +32,9 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
         country,
         category,
         work_arrangement: workMode,
+        experience_level: expLevel,
+        fresher_only: fresherOnly,
+        salary_disclosed: salaryOnly,
         visa_only: visaOnly,
         max_age_days: maxAgeDays,
         sort,
@@ -45,7 +51,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   useEffect(() => {
     setPage(1);
     runSearch(1);
-  }, [country, workMode, visaOnly, maxAgeDays, sort, category]);
+  }, [country, workMode, expLevel, fresherOnly, salaryOnly, visaOnly, maxAgeDays, sort, category]);
 
   useEffect(() => {
     runSearch(page);
@@ -67,6 +73,9 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
     setCountry('');
     setCategory('');
     setWorkMode('');
+    setExpLevel('');
+    setFresherOnly(false);
+    setSalaryOnly(false);
     setVisaOnly(false);
     setMaxAgeDays(365);
   };
@@ -178,15 +187,54 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
           </select>
 
           <select
+            value={expLevel}
+            onChange={(e) => setExpLevel(e.target.value)}
+            aria-label="Filter by experience level"
+            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
+          >
+            <option value="">All Experience Levels</option>
+            <option value="FRESHER">Fresher / No Experience</option>
+            <option value="INTERNSHIP">Internship</option>
+            <option value="GRADUATE_TRAINEE">Graduate / Trainee</option>
+            <option value="ENTRY_LEVEL">Entry Level</option>
+            <option value="0_1_YEARS">0–1 Years</option>
+            <option value="1_2_YEARS">1–2 Years</option>
+            <option value="2_3_YEARS">2–3 Years</option>
+            <option value="3_5_YEARS">3–5 Years</option>
+            <option value="5_PLUS_YEARS">5+ Years</option>
+          </select>
+
+          <select
             value={sort}
             onChange={(e) => setSort(e.target.value)}
             aria-label="Sort results"
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
           >
+            <option value="fresher_first">Sort: Fresher & India First</option>
             <option value="india_first">Sort: India & Tamil Nadu First</option>
             <option value="recent">Sort: Most Recent</option>
             <option value="match">Sort: Resume Skill Match</option>
           </select>
+
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-800 font-medium cursor-pointer">
+            <input
+              type="checkbox"
+              checked={fresherOnly}
+              onChange={(e) => setFresherOnly(e.target.checked)}
+              className="rounded text-emerald-600"
+            />
+            Fresher Eligible Only
+          </label>
+
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white cursor-pointer">
+            <input
+              type="checkbox"
+              checked={salaryOnly}
+              onChange={(e) => setSalaryOnly(e.target.checked)}
+              className="rounded text-blue-600"
+            />
+            Salary Disclosed
+          </label>
 
           <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white cursor-pointer">
             <input

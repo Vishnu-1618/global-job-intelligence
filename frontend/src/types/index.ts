@@ -58,6 +58,9 @@ export interface Job {
   employment_type: string;
   work_arrangement: string;
   experience_level: string;
+  experience_label?: string;
+  fresher_eligible?: boolean;
+  fresher_reason?: string | null;
   skills: string[];
   language_requirements: string[];
   listing_language?: string;
@@ -131,6 +134,12 @@ export interface DashboardAnalytics {
     total_jobs: number;
     active_jobs: number;
     recent_15d_jobs: number;
+    jobs_7d?: number;
+    jobs_24h?: number;
+    fresher_jobs?: number;
+    internships?: number;
+    india_jobs?: number;
+    remote_jobs?: number;
     total_companies: number;
     total_source_records: number;
     visa_sponsored_jobs: number;
@@ -146,6 +155,7 @@ export interface DashboardAnalytics {
   by_category: { name: string; count: number }[];
   by_source: { name: string; count: number }[];
   by_verification: { name: string; count: number }[];
+  by_experience?: { name: string; count: number }[];
 }
 
 export interface SourceConnector {
