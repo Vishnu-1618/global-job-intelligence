@@ -231,7 +231,8 @@ async def fetch_himalayas(limit: int = 30) -> list[dict]:
             smin = it.get("minSalary")
             smax = it.get("maxSalary")
             curr = it.get("currency") or "USD"
-            raw_sal = f"{curr} {smin}-{smax}/yr" if (smin or smax) else None
+            period_label = "hr" if (smax and float(smax) < 300) else ("mo" if (smax and float(smax) < 15000) else "yr")
+            raw_sal = f"{curr} {smin}-{smax}/{period_label}" if (smin or smax) else None
             out.append({
                 "source_name": "Himalayas",
                 "external_job_id": str(it.get("guid") or it.get("applicationLink") or it.get("title")),

@@ -486,19 +486,29 @@ def list_companies(q: Optional[str] = None, page: int = 1, page_size: int = 24, 
         query = query.filter(Company.name.ilike(f"%{q.strip()}%"))
     total = query.count()
     companies = query.order_by(Company.name).offset((page - 1) * page_size).limit(page_size).all()
-    items = []
-    for c in companies:
-        active_jobs = db.query(func.count(Job.id)).filter(Job.company_id == c.id, Job.availability_status == "ACTIVE").scalar() or 0
-        items.append({
+    cids = [c.id for c in companies]
+    counts: dict[str, int] = {}
+    if cids:
+        for cid, cnt in (
+            db.query(Job.company_id, func.count(Job.id))
+            .filter(Job.company_id.in_(cids), Job.availability_status == "ACTIVE")
+            .group_by(Job.company_id)
+            .all()
+        ):
+            counts[cid] = cnt
+    items = [
+        {
             "id": c.id,
             "name": c.name,
             "industry": c.industry,
             "official_website": c.official_website,
             "career_page_url": c.career_page_url,
             "logo_url": c.logo_url,
-            "active_jobs_count": active_jobs,
+            "active_jobs_count": counts.get(c.id, 0),
             "source_attribution": c.source_attribution,
-        })
+        }
+        for c in companies
+    ]
     return {"items": items, "total": total, "page": page}
 
 

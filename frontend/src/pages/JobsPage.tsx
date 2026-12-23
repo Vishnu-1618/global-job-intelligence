@@ -7,6 +7,9 @@ import type { Job } from '../types';
 
 export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = false }: { title?: string; showNlHint?: boolean }) {
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [totalJobs, setTotalJobs] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 24;
   const [loading, setLoading] = useState(true);
   const [savedIds, setSavedIds] = useState<string[]>(getLocalSavedIds());
 
@@ -18,27 +21,35 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   const [maxAgeDays, setMaxAgeDays] = useState(15);
   const [sort, setSort] = useState('recent');
 
-  const runSearch = async (overrides?: { country?: string; maxAgeDays?: number; q?: string }) => {
+  const runSearch = async (targetPage = page) => {
     setLoading(true);
     try {
       const res = await fetchJobs({
-        q: overrides?.q ?? q,
-        country: overrides?.country ?? country,
+        q,
+        country,
         category,
         work_arrangement: workMode,
         visa_only: visaOnly,
-        max_age_days: overrides?.maxAgeDays ?? maxAgeDays,
+        max_age_days: maxAgeDays,
         sort,
+        page: targetPage,
+        page_size: pageSize,
       });
       setJobs(res.items);
+      setTotalJobs(res.total);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    runSearch();
+    setPage(1);
+    runSearch(1);
   }, [country, workMode, visaOnly, maxAgeDays, sort, category]);
+
+  useEffect(() => {
+    runSearch(page);
+  }, [page]);
 
   const handleToggleSave = (id: string) => {
     toggleLocalSavedJob(id);
@@ -66,7 +77,8 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Resume-independent discovery across permitted global sources • Showing last {maxAgeDays === 365 ? 'all active' : `${maxAgeDays} days`}
+            Resume-independent discovery across permitted global sources •{' '}
+            {maxAgeDays === 365 ? 'Showing all active dates' : `Showing last ${maxAgeDays} days`}
           </p>
         </div>
         <button
@@ -189,7 +201,8 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
 
       <div className="flex items-center justify-between text-xs font-medium text-slate-500">
         <span>
-          Showing <span className="text-slate-900 font-semibold">{jobs.length}</span> active job(s)
+          Showing <span className="text-slate-900 font-semibold">{jobs.length}</span> of{' '}
+          <span className="text-slate-900 font-semibold">{totalJobs}</span> active job(s)
           {country ? ` in ${country}` : ''}
         </span>
         {(q || country || category || workMode || visaOnly) && (
@@ -248,6 +261,28 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
               onToggleSave={handleToggleSave}
             />
           ))}
+        </div>
+      )}
+
+      {totalJobs > pageSize && (
+        <div className="flex items-center justify-center gap-3 pt-2">
+          <button
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 disabled:opacity-40 hover:bg-slate-50"
+          >
+            ← Previous
+          </button>
+          <span className="text-xs text-slate-600 font-medium">
+            Page <strong>{page}</strong> of <strong>{Math.ceil(totalJobs / pageSize)}</strong>
+          </span>
+          <button
+            disabled={page >= Math.ceil(totalJobs / pageSize) || loading}
+            onClick={() => setPage((p) => p + 1)}
+            className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 disabled:opacity-40 hover:bg-slate-50"
+          >
+            Next →
+          </button>
         </div>
       )}
     </div>

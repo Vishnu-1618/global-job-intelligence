@@ -421,16 +421,22 @@ export interface JobFilters {
   visa_only?: boolean;
   max_age_days?: number;
   sort?: string;
+  page?: number;
+  page_size?: number;
 }
 
 export async function fetchJobs(filters: JobFilters = {}): Promise<{ items: Job[]; total: number; mode: DataMode }> {
+  const page = filters.page || 1;
+  const pageSize = filters.page_size || 24;
   if (API_BASE) {
     try {
       const qs = new URLSearchParams();
       Object.entries(filters).forEach(([k, v]) => {
         if (v !== undefined && v !== '' && v !== false) qs.set(k, String(v));
       });
-      const data = await backendFetch<{ items: Job[]; total: number }>(`/jobs?${qs.toString()}&page_size=60`);
+      if (!qs.has('page')) qs.set('page', String(page));
+      if (!qs.has('page_size')) qs.set('page_size', String(pageSize));
+      const data = await backendFetch<{ items: Job[]; total: number }>(`/jobs?${qs.toString()}`);
       return { ...data, mode: 'backend' };
     } catch {
       // fallback to live public feeds
