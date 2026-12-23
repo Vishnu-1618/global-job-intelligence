@@ -7,7 +7,7 @@ from app.core.config import get_settings
 settings = get_settings()
 
 db_url = settings.normalized_database_url
-if settings.REQUIRE_POSTGRES and not db_url.startswith("postgresql://"):
+if settings.REQUIRE_POSTGRES and not db_url.startswith("postgresql"):
     raise RuntimeError(
         "Production PostgreSQL DATABASE_URL is required (REQUIRE_POSTGRES=true). "
         "Refusing to silently fall back to SQLite."

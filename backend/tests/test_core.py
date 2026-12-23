@@ -94,7 +94,8 @@ def test_resume_analysis_and_compatibility():
 def test_country_normalization_and_negation_verification():
     from app.core.config import Settings
     from app.services.intelligence import infer_country, normalize_country_query, detect_listing_language
-    assert Settings(DATABASE_URL="postgres://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
+    assert Settings(DATABASE_URL="postgres://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql+psycopg2://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
+    assert Settings(DATABASE_URL="postgresql://u:p@aws-1-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql+psycopg2://u:p@aws-1-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
     assert Settings(DATABASE_URL="postgresql://u:p@db.x.supabase.co:5432/postgres?sslmode=verify-full").normalized_database_url.endswith("sslmode=verify-full")
     assert infer_country("Duitsland", False)[0] == "Germany"
     assert infer_country("Deutschland", False)[0] == "Germany"

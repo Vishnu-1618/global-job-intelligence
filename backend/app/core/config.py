@@ -30,8 +30,10 @@ class Settings(BaseSettings):
     def normalized_database_url(self) -> str:
         url = (self.DATABASE_URL or "").strip()
         if url.startswith("postgres://"):
-            url = "postgresql://" + url[len("postgres://"):]
-        if url.startswith("postgresql://") and ("supabase.co" in url or "pooler.supabase.com" in url) and "sslmode=" not in url:
+            url = "postgresql+psycopg2://" + url[len("postgres://"):]
+        elif url.startswith("postgresql://"):
+            url = "postgresql+psycopg2://" + url[len("postgresql://"):]
+        if url.startswith("postgresql") and ("supabase.co" in url or "pooler.supabase.com" in url) and "sslmode=" not in url:
             sep = "&" if "?" in url else "?"
             url = f"{url}{sep}sslmode=require"
         return url

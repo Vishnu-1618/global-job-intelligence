@@ -1,20 +1,19 @@
 # PROJECT_EXECUTION_STATE
 
 ## Completed & Verified
-- [x] GitHub: `https://github.com/Vishnu-1618/global-job-intelligence` (`main`, CI passing)
+- [x] GitHub: `https://github.com/Vishnu-1618/global-job-intelligence` (`main`, commit `d06706d`, CI passing)
 - [x] Vercel Frontend: `https://global-job-intelligence-eight.vercel.app` (HTTP `200`, `VITE_API_BASE_URL` wired to Render)
 - [x] Render Backend: `https://global-job-intelligence-api.onrender.com` (HTTP `200`, Free tier, currently `sqlite`)
 - [x] Supabase DB: `global-job-intelligence` (`vowalufzkxyinzldehaw`, `ap-south-1`, `ACTIVE_HEALTHY`, Postgres `17.12.0.012`, `pgvector 0.8.2`, **17 tables migrated, RLS enabled on all 17 tables**, 4 connector records seeded)
-- [x] Backend hardened for Supabase PostgreSQL:
-  - Auto `postgres://` → `postgresql://` + `sslmode=require` for Supabase hosts (`backend/app/core/config.py`)
-  - Added `REQUIRE_POSTGRES` guard (`backend/app/database/session.py`) to fail loudly instead of silently falling back to SQLite
-  - All `8/8` pytest tests pass
+- [x] Backend hardened (`d06706d`): auto `postgres://` → `postgresql://` + `sslmode=require`, `REQUIRE_POSTGRES` guard, `8/8` pytest passing
+- [x] Verified **exact** Supabase Session Pooler URI format from signed-in dashboard:
+  - `postgresql://postgres.vowalufzkxyinzldehaw:[YOUR-DATABASE-PASSWORD]@aws-1-ap-south-1.pooler.supabase.com:5432/postgres`
+  - Password is masked as `[YOUR-DATABASE-PASSWORD]` in Supabase UI (cannot be read by MCP or browser)
 
-## Exact Remaining Blocker (Requires User Sign-In / Secret)
-- **Supabase MCP** does not expose the raw Postgres password.
-- **Supabase Dashboard** in the Antigravity browser pane (`https://supabase.com/dashboard/project/vowalufzkxyinzldehaw`) requires sign-in (redirected to `/dashboard/sign-in`).
-- **Next Action after user signs in to Supabase in browser pane (or sets `DATABASE_URL` directly on Render):**
-  1. Set `DATABASE_URL` (Supabase Session Pooler URI) and `REQUIRE_POSTGRES=true` in Render → `global-job-intelligence-api` → Environment.
-  2. Trigger Render deploy and verify `/api/v1/health` reports `"database_engine": "postgresql"`.
-  3. Trigger `POST /api/v1/sources/sync?limit_per_source=50` to populate Postgres with live jobs.
-  4. Restart/redeploy Render and verify jobs persist in Supabase Postgres with RLS enabled.
+## Exact Final Manual Secret Step
+1. In Supabase (`global-job-intelligence` → **Project Settings → Database → Reset database password**), set/copy a password (letters + numbers only avoids URL encoding issues).
+2. In Render (`global-job-intelligence-api` → **Environment**):
+   - Set `DATABASE_URL` = `postgresql://postgres.vowalufzkxyinzldehaw:<PASSWORD>@aws-1-ap-south-1.pooler.supabase.com:5432/postgres`
+   - Add `REQUIRE_POSTGRES` = `true`
+   - Click **Save, rebuild, and deploy**.
+3. Reply **"DATABASE_URL updated on Render"** to trigger final automated verification (`health`, live job sync, restart persistence, RLS check, country/API tests).
