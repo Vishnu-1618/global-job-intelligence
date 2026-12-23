@@ -273,8 +273,12 @@ def list_sources(db: Session = Depends(get_db)):
 
 
 @router.post("/sources/sync")
-async def trigger_sync(limit_per_source: int = Query(default=30, ge=5, le=100), db: Session = Depends(get_db)):
-    results = await sync_all_sources(db, limit_per_source=limit_per_source)
+async def trigger_sync(
+    limit_per_source: int = Query(default=30, ge=5, le=100),
+    source: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    results = await sync_all_sources(db, limit_per_source=limit_per_source, only_source=source)
     return {"synced_at": datetime.now(timezone.utc).isoformat(), "results": results}
 
 

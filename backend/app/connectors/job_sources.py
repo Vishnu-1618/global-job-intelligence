@@ -351,10 +351,13 @@ def upsert_raw_listing(db: Session, raw: dict) -> str:
     return "created"
 
 
-async def sync_all_sources(db: Session, limit_per_source: int = 35) -> list[dict]:
-    """Run all enabled connectors with fault isolation (one failure never stops others)."""
+async def sync_all_sources(db: Session, limit_per_source: int = 35, only_source: Optional[str] = None) -> list[dict]:
+    """Run enabled connectors (or a single connector) with fault isolation."""
     ensure_connectors_seeded(db)
-    connectors = db.query(ConnectorRegistry).filter_by(enabled=True).all()
+    q = db.query(ConnectorRegistry).filter_by(enabled=True)
+    if only_source:
+        q = q.filter(ConnectorRegistry.name.ilike(only_source.strip()))
+    connectors = q.all()
     results = []
     for conn in connectors:
         fetcher = FETCHERS.get(conn.name)

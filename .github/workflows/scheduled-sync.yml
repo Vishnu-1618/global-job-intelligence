@@ -9,7 +9,7 @@ jobs:
   trigger-sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger backend job sync & expiration check
+      - name: Trigger per-source sync & expiration check
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL }}
         run: |
@@ -17,5 +17,9 @@ jobs:
             echo "BACKEND_URL repository variable not set yet. Skipping remote sync."
             exit 0
           fi
-          curl -sf -X POST "${BACKEND_URL%/}/api/v1/sources/sync?limit_per_source=40" || echo "Sync returned non-200"
-          curl -sf -X POST "${BACKEND_URL%/}/api/v1/jobs/expire-stale" || echo "Expire check returned non-200"
+          BASE="${BACKEND_URL%/}"
+          for SRC in Remotive Arbeitnow Jobicy; do
+            echo "Syncing $SRC..."
+            curl -sf --max-time 90 -X POST "${BASE}/api/v1/sources/sync?source=${SRC}&limit_per_source=35" || echo "$SRC sync returned non-200"
+          done
+          curl -sf --max-time 30 -X POST "${BASE}/api/v1/jobs/expire-stale" || echo "Expire check returned non-200"
