@@ -817,3 +817,143 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
         "by_source": by_source,
         "by_verification": by_verification,
     }
+
+
+# ---------------------------------------------------------------------------
+# Maintenance, Career Prep, Data Export & Admin Overview (SRS Completion)
+# ---------------------------------------------------------------------------
+@router.post("/jobs/expire-stale")
+def expire_stale_jobs(max_age_days: int = Query(default=60, ge=15, le=180), db: Session = Depends(get_db)):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
+    stale = db.query(Job).filter(Job.availability_status == "ACTIVE", Job.posting_date < cutoff).all()
+    for j in stale:
+        j.availability_status = "EXPIRED"
+        j.verification_status = "EXPIRED"
+    db.commit()
+    return {"expired_count": len(stale), "cutoff": cutoff.isoformat()}
+
+
+@router.post("/jobs/{job_id}/cover-letter")
+def generate_cover_letter(
+    job_id: str,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    job = db.query(Job).options(joinedload(Job.company)).filter_by(id=job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    resume_skills = _get_active_resume_skills(db, user)
+    req = job.required_skills or []
+    matched = [s for s in req if any(r.lower() == s.lower() for r in resume_skills)]
+    missing = [s for s in req if s not in matched]
+    comp = job.company.name if job.company else "the hiring team"
+    user_name = user.name if user else "Applicant"
+
+    draft = (
+        f"Dear Hiring Team at {comp},\n\n"
+        f"I am excited to apply for the {job.normalized_title} role ({job.normalized_location}). "
+        + (f"My background aligns closely with key requirements including {', '.join(matched[:6])}. " if matched else "")
+        + f"I am drawn to this opportunity because of its focus on {job.job_category} and would welcome the chance to discuss how I can contribute to {comp}.\n\n"
+        f"Thank you for your time and consideration.\n\nBest regards,\n{user_name}"
+    )
+    return {
+        "job_id": job.id,
+        "draft": draft,
+        "matched_keywords": matched,
+        "keywords_to_highlight_or_build": missing[:6],
+        "notice": "Draft generated from verified job details and optional resume skills. Review and personalize before sending.",
+    }
+
+
+@router.post("/jobs/{job_id}/interview-prep")
+def generate_interview_prep(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).options(joinedload(Job.company)).filter_by(id=job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    skills = (job.required_skills or [])[:6]
+    comp = job.company.name if job.company else "the company"
+    questions = [
+        f"Walk through a real project where you applied {', '.join(skills[:2]) or job.job_category} and explain the measurable impact.",
+        f"Why are you interested in the {job.normalized_title} role at {comp}?",
+    ]
+    for sk in skills[:4]:
+        questions.append(f"Describe a challenge you solved involving {sk} and what trade-offs you considered.")
+    return {
+        "job_id": job.id,
+        "role": job.normalized_title,
+        "company": comp,
+        "focus_skills": skills,
+        "practice_questions": questions,
+        "checklist": [
+            f"Research {comp}'s products and open vacancies on the Companies page.",
+            "Prepare 3–4 STAR-format stories with concrete metrics.",
+            "Verify work arrangement, compensation expectations, and visa/location requirements.",
+        ],
+    }
+
+
+class ResumeOptimizeIn(BaseModel):
+    job_id: str
+
+
+@router.post("/resumes/optimize")
+def optimize_resume_for_job(
+    body: ResumeOptimizeIn,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    job = db.query(Job).filter_by(id=body.job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    resume_skills = _get_active_resume_skills(db, user)
+    compat = score_job_compatibility(resume_skills, job.required_skills or [], job.normalized_title)
+    suggestions = []
+    if not resume_skills:
+        suggestions.append("Upload a resume first to receive personalized ATS keyword suggestions.")
+    if compat["missing_skills"]:
+        suggestions.append(f"Add genuine experience or projects demonstrating: {', '.join(compat['missing_skills'][:6])}.")
+    suggestions.append("Quantify achievements with concrete metrics (latency, revenue, users, time saved).")
+    suggestions.append("Mirror the exact role terminology truthfully without fabricating skills.")
+    return {"job_id": job.id, "compatibility": compat, "suggestions": suggestions}
+
+
+@router.get("/users/me/export")
+def export_my_data(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    pref = db.query(UserPreference).filter_by(user_id=user.id).first()
+    saved = [s.job_id for s in db.query(SavedJob).filter_by(user_id=user.id).all()]
+    apps = [
+        {"job_id": a.job_id, "status": a.status, "notes": a.notes, "application_date": a.application_date.isoformat() if a.application_date else None}
+        for a in db.query(Application).filter_by(user_id=user.id).all()
+    ]
+    return {
+        "user": {"id": user.id, "name": user.name, "email": user.email, "created_at": user.created_at.isoformat()},
+        "preferences": {"preferred_countries": pref.preferred_countries if pref else [], "preferred_skills": pref.preferred_skills if pref else []},
+        "saved_job_ids": saved,
+        "applications": apps,
+    }
+
+
+@router.delete("/users/me")
+def delete_my_account(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    db.delete(user)
+    db.commit()
+    return {"deleted": True}
+
+
+@router.get("/admin/overview")
+def admin_overview(db: Session = Depends(get_db)):
+    ensure_connectors_seeded(db)
+    conns = db.query(ConnectorRegistry).all()
+    suspicious = db.query(func.count(Job.id)).filter(Job.verification_status == "SUSPICIOUS").scalar() or 0
+    expired = db.query(func.count(Job.id)).filter(Job.availability_status == "EXPIRED").scalar() or 0
+    runs = db.query(CollectionRun).order_by(CollectionRun.started_at.desc()).limit(10).all()
+    return {
+        "connectors_total": len(conns),
+        "connectors_active": sum(1 for c in conns if c.status == "ACTIVE"),
+        "suspicious_jobs_flagged": suspicious,
+        "expired_jobs": expired,
+        "recent_runs": [
+            {"connector": r.connector_name, "status": r.status, "fetched": r.fetched_count, "created": r.created_count, "error": r.error_message}
+            for r in runs
+        ],
+    }

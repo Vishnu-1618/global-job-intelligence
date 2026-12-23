@@ -113,3 +113,11 @@ def test_api_resume_independent_discovery_and_auth():
         nl_res = client.get("/api/v1/search/parse?query=remote+react+jobs+in+Canada")
         assert nl_res.status_code == 200
         assert nl_res.json()["filters"]["country"] == "Canada"
+
+        adm_res = client.get("/api/v1/admin/overview")
+        assert adm_res.status_code == 200
+        assert adm_res.json()["connectors_total"] == 4
+
+        exp_res = client.post("/api/v1/jobs/expire-stale")
+        assert exp_res.status_code == 200
+        assert "expired_count" in exp_res.json()

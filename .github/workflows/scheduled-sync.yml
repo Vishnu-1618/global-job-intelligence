@@ -1,0 +1,21 @@
+name: Scheduled Job Sync
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+
+jobs:
+  trigger-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger backend job sync & expiration check
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+        run: |
+          if [ -z "$BACKEND_URL" ]; then
+            echo "BACKEND_URL repository variable not set yet. Skipping remote sync."
+            exit 0
+          fi
+          curl -sf -X POST "${BACKEND_URL%/}/api/v1/sources/sync?limit_per_source=40" || echo "Sync returned non-200"
+          curl -sf -X POST "${BACKEND_URL%/}/api/v1/jobs/expire-stale" || echo "Expire check returned non-200"

@@ -180,6 +180,29 @@ export default function JobDetailPage() {
               {job.description || job.summary}
             </div>
           </div>
+
+          <div className="glass-card rounded-2xl p-6 space-y-3">
+            <h2 className="font-semibold text-slate-900">Cover Letter & Interview Prep</h2>
+            <p className="text-xs text-slate-600">
+              Tailored draft and interview checklist generated strictly from this job's extracted requirements. Always personalize before sending.
+            </p>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="font-semibold text-slate-800">Cover Letter Starter</div>
+                <p className="text-slate-600 whitespace-pre-line leading-relaxed">
+                  {`Dear Hiring Team at ${job.company},\n\nI am applying for the ${job.title} role (${job.location}). My experience connects with ${job.skills.slice(0, 4).join(', ') || job.category}, and I look forward to contributing to your team.\n\nBest regards,\n[Your Name]`}
+                </p>
+              </div>
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="font-semibold text-slate-800">Interview Focus Checklist</div>
+                <ul className="list-disc pl-4 text-slate-600 space-y-1">
+                  <li>Prepare STAR examples for: {job.skills.slice(0, 4).join(', ') || job.category}</li>
+                  <li>Review {job.company}'s products & open roles</li>
+                  <li>Confirm work mode ({job.work_arrangement}) and visa/location details</li>
+                </ul>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Intelligence Sidebar */}
