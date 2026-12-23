@@ -60,6 +60,7 @@ export interface Job {
   experience_level: string;
   skills: string[];
   language_requirements: string[];
+  listing_language?: string;
   visa_sponsorship_status: string;
   visa_evidence?: string | null;
   relocation_status: string;

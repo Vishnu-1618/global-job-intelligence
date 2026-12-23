@@ -91,6 +91,32 @@ def test_resume_analysis_and_compatibility():
     assert "AWS" in comp["missing_skills"]
 
 
+def test_country_normalization_and_negation_verification():
+    from app.services.intelligence import infer_country, normalize_country_query, detect_listing_language
+    assert infer_country("Duitsland", False)[0] == "Germany"
+    assert infer_country("Deutschland", False)[0] == "Germany"
+    assert infer_country("Remote", True)[0] == "Global"
+    assert infer_country("Bengaluru, India", False)[0] == "India"
+    assert infer_country("Kuala Lumpur", False)[0] == "Malaysia"
+    assert infer_country("Dubai", False)[0] == "United Arab Emirates"
+    assert normalize_country_query("IN") == "India"
+    assert normalize_country_query("UK") == "United Kingdom"
+    assert normalize_country_query("UAE") == "United Arab Emirates"
+    assert normalize_country_query("de") == "Germany"
+
+    # Anti-scam disclaimer must NOT trigger false-positive SUSPICIOUS flag
+    safe_job = evaluate_verification(
+        "VP Strategic Account Management",
+        "We value your privacy and will never ask for bank account details or social security number during hiring.",
+        "A Place For Mom",
+        "Jobicy",
+        "https://jobicy.com/jobs/123",
+        datetime.now(timezone.utc),
+    )
+    assert safe_job["verification_status"] == "PARTIALLY_VERIFIED"
+    assert detect_listing_language("Wir suchen für unser Team in Berlin einen Entwickler und Berater.") == "de"
+
+
 def test_api_resume_independent_discovery_and_auth():
     with TestClient(app) as client:
         r = client.get("/api/v1/health")

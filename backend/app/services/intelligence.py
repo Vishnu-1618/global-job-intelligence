@@ -1,5 +1,6 @@
 """Pure, deterministic intelligence services: normalization, deduplication,
-verification, salary parsing/currency conversion, and international evidence extraction.
+verification, salary parsing/currency conversion, language detection,
+and international evidence extraction.
 """
 from __future__ import annotations
 
@@ -26,53 +27,125 @@ SKILL_KEYWORDS = [
     "supply chain", "communication", "leadership",
 ]
 
-COUNTRY_HINTS = [
-    ("united states", "United States"), ("usa", "United States"), ("us only", "United States"),
+# Canonical English countries + cities + ISO aliases + non-English names
+COUNTRY_HINTS: list[tuple[str, str]] = [
+    # United States
+    ("united states", "United States"), ("usa", "United States"), ("u.s.a", "United States"),
+    ("us only", "United States"), ("vereinigte staaten", "United States"),
     ("new york", "United States"), ("san francisco", "United States"), ("austin", "United States"),
-    ("seattle", "United States"), ("california", "United States"),
-    ("united kingdom", "United Kingdom"), ("london", "United Kingdom"), ("uk", "United Kingdom"),
-    ("germany", "Germany"), ("berlin", "Germany"), ("munich", "Germany"), ("hamburg", "Germany"),
-    ("canada", "Canada"), ("toronto", "Canada"), ("vancouver", "Canada"),
-    ("india", "India"), ("bengaluru", "India"), ("bangalore", "India"), ("mumbai", "India"),
-    ("hyderabad", "India"), ("chennai", "India"), ("pune", "India"), ("delhi", "India"),
-    ("netherlands", "Netherlands"), ("amsterdam", "Netherlands"),
-    ("france", "France"), ("paris", "France"),
-    ("spain", "Spain"), ("madrid", "Spain"), ("barcelona", "Spain"),
-    ("ireland", "Ireland"), ("dublin", "Ireland"),
-    ("australia", "Australia"), ("sydney", "Australia"), ("melbourne", "Australia"),
-    ("singapore", "Singapore"),
-    ("sweden", "Sweden"), ("stockholm", "Sweden"),
-    ("switzerland", "Switzerland"), ("zurich", "Switzerland"),
-    ("poland", "Poland"), ("warsaw", "Poland"),
-    ("europe", "Europe"), ("emea", "Europe"), ("apac", "APAC"), ("latam", "LATAM"),
-    ("worldwide", "Global"), ("anywhere", "Global"), ("global", "Global"),
+    ("seattle", "United States"), ("california", "United States"), ("chicago", "United States"),
+    ("boston", "United States"), ("los angeles", "United States"), ("denver", "United States"),
+    ("texas", "United States"), ("florida", "United States"), ("atlanta", "United States"),
+    # Germany (incl. Dutch/German/French spellings)
+    ("germany", "Germany"), ("deutschland", "Germany"), ("duitsland", "Germany"),
+    ("allemagne", "Germany"), ("berlin", "Germany"), ("munich", "Germany"), ("münchen", "Germany"),
+    ("hamburg", "Germany"), ("frankfurt", "Germany"), ("cologne", "Germany"), ("köln", "Germany"),
+    ("stuttgart", "Germany"), ("düsseldorf", "Germany"), ("leipzig", "Germany"), ("karlsruhe", "Germany"),
+    # United Kingdom
+    ("united kingdom", "United Kingdom"), ("great britain", "United Kingdom"),
+    ("großbritannien", "United Kingdom"), ("vereinigtes königreich", "United Kingdom"),
+    ("england", "United Kingdom"), ("scotland", "United Kingdom"), ("london", "United Kingdom"),
+    ("manchester", "United Kingdom"), ("edinburgh", "United Kingdom"), ("uk", "United Kingdom"),
+    # India
+    ("india", "India"), ("indien", "India"), ("bengaluru", "India"), ("bangalore", "India"),
+    ("mumbai", "India"), ("hyderabad", "India"), ("chennai", "India"), ("pune", "India"),
+    ("delhi", "India"), ("noida", "India"), ("gurgaon", "India"), ("gurugram", "India"),
+    ("kolkata", "India"), ("ahmedabad", "India"),
+    # Canada
+    ("canada", "Canada"), ("kanada", "Canada"), ("toronto", "Canada"), ("vancouver", "Canada"),
+    ("montreal", "Canada"), ("ottawa", "Canada"), ("calgary", "Canada"),
+    # Australia
+    ("australia", "Australia"), ("australien", "Australia"), ("sydney", "Australia"),
+    ("melbourne", "Australia"), ("brisbane", "Australia"), ("perth", "Australia"),
+    # Netherlands
+    ("netherlands", "Netherlands"), ("nederland", "Netherlands"), ("niederlande", "Netherlands"),
+    ("holland", "Netherlands"), ("amsterdam", "Netherlands"), ("rotterdam", "Netherlands"),
+    ("utrecht", "Netherlands"), ("eindhoven", "Netherlands"),
+    # France
+    ("france", "France"), ("frankreich", "France"), ("paris", "France"), ("lyon", "France"),
+    # Singapore
+    ("singapore", "Singapore"), ("singapur", "Singapore"),
+    # Malaysia
+    ("malaysia", "Malaysia"), ("kuala lumpur", "Malaysia"), ("penang", "Malaysia"),
+    # United Arab Emirates
+    ("united arab emirates", "United Arab Emirates"), ("uae", "United Arab Emirates"),
+    ("dubai", "United Arab Emirates"), ("abu dhabi", "United Arab Emirates"),
+    # Saudi Arabia
+    ("saudi arabia", "Saudi Arabia"), ("riyadh", "Saudi Arabia"), ("jeddah", "Saudi Arabia"),
+    # Japan
+    ("japan", "Japan"), ("tokyo", "Japan"), ("osaka", "Japan"),
+    # Ireland
+    ("ireland", "Ireland"), ("irland", "Ireland"), ("dublin", "Ireland"), ("cork", "Ireland"),
+    # New Zealand
+    ("new zealand", "New Zealand"), ("auckland", "New Zealand"), ("wellington", "New Zealand"),
+    # Other European & Global markets
+    ("spain", "Spain"), ("spanien", "Spain"), ("spanje", "Spain"), ("madrid", "Spain"), ("barcelona", "Spain"),
+    ("switzerland", "Switzerland"), ("schweiz", "Switzerland"), ("zurich", "Switzerland"), ("zürich", "Switzerland"),
+    ("austria", "Austria"), ("österreich", "Austria"), ("vienna", "Austria"), ("wien", "Austria"),
+    ("belgium", "Belgium"), ("belgien", "Belgium"), ("belgie", "Belgium"), ("brussels", "Belgium"),
+    ("sweden", "Sweden"), ("schweden", "Sweden"), ("stockholm", "Sweden"),
+    ("norway", "Norway"), ("oslo", "Norway"),
+    ("denmark", "Denmark"), ("copenhagen", "Denmark"),
+    ("finland", "Finland"), ("helsinki", "Finland"),
+    ("poland", "Poland"), ("polen", "Poland"), ("warsaw", "Poland"), ("krakow", "Poland"),
+    ("italy", "Italy"), ("italien", "Italy"), ("milan", "Italy"), ("rome", "Italy"),
+    ("portugal", "Portugal"), ("lisbon", "Portugal"), ("porto", "Portugal"),
+    ("czech", "Czech Republic"), ("prague", "Czech Republic"),
+    ("brazil", "Brazil"), ("são paulo", "Brazil"),
+    ("mexico", "Mexico"), ("mexico city", "Mexico"),
+    # Broad regions / Global
+    ("europe", "Europe"), ("emea", "Europe"), ("eu only", "Europe"),
+    ("apac", "APAC"), ("asia", "Asia"), ("latam", "LATAM"),
+    ("worldwide", "Global"), ("anywhere", "Global"), ("global", "Global"), ("remote", "Global"),
 ]
 
-# Approximate FX rates to USD (clearly flagged as reference rates for comparison)
-APPROX_FX_TO_USD = {
-    "USD": 1.0,
-    "EUR": 1.08,
-    "GBP": 1.27,
-    "CAD": 0.73,
-    "AUD": 0.66,
-    "INR": 0.012,
-    "SGD": 0.74,
-    "CHF": 1.12,
-    "SEK": 0.095,
-    "PLN": 0.25,
+ISO_COUNTRY_MAP = {
+    "in": "India", "ind": "India",
+    "us": "United States", "usa": "United States",
+    "uk": "United Kingdom", "gb": "United Kingdom", "gbr": "United Kingdom",
+    "ca": "Canada", "can": "Canada",
+    "au": "Australia", "aus": "Australia",
+    "de": "Germany", "deu": "Germany", "deutschland": "Germany", "duitsland": "Germany",
+    "fr": "France", "fra": "France", "frankreich": "France",
+    "nl": "Netherlands", "nld": "Netherlands", "nederland": "Netherlands", "holland": "Netherlands",
+    "sg": "Singapore", "sgp": "Singapore",
+    "my": "Malaysia", "mys": "Malaysia",
+    "ae": "United Arab Emirates", "uae": "United Arab Emirates",
+    "sa": "Saudi Arabia", "ksa": "Saudi Arabia",
+    "jp": "Japan", "jpn": "Japan",
+    "ie": "Ireland", "irl": "Ireland",
+    "nz": "New Zealand", "nzl": "New Zealand",
+    "es": "Spain", "ch": "Switzerland", "at": "Austria", "be": "Belgium",
+    "se": "Sweden", "pl": "Poland", "it": "Italy", "pt": "Portugal",
+    "global": "Global", "remote": "Global", "worldwide": "Global",
 }
 
+APPROX_FX_TO_USD = {
+    "USD": 1.0, "EUR": 1.08, "GBP": 1.27, "CAD": 0.73, "AUD": 0.66,
+    "INR": 0.012, "SGD": 0.74, "CHF": 1.12, "SEK": 0.095, "PLN": 0.25,
+    "AED": 0.27, "SAR": 0.27, "MYR": 0.22, "JPY": 0.0067, "NZD": 0.60,
+}
+
+# Negation-aware suspicious patterns: only flag when NOT preceded by anti-scam disclaimers
+NEGATION_PREFIX = r"(never|not|won't|will not|do not|don't|no|without|beware of|avoid|scam.{0,30})\s+"
 SUSPICIOUS_PATTERNS = [
-    (r"pay(ment)? (fee|deposit|registration)|training fee|security deposit", "Mentions upfront payment or fee"),
-    (r"whatsapp only|telegram only|wire transfer|western union|crypto payment", "Requests informal or high-risk contact/payment channel"),
-    (r"guaranteed (income|job|visa)|earn \$?\d{3,},?000/month with no experience", "Contains unrealistic guaranteed earnings or outcome claims"),
-    (r"bank account details|social security number|ssn required upfront", "Requests sensitive financial/ID data upfront"),
+    (r"(pay(ment)? (fee|deposit|registration)|training fee|security deposit)", "Mentions upfront payment or fee"),
+    (r"(whatsapp only|telegram only|wire transfer|western union|crypto payment)", "Requests informal or high-risk contact/payment channel"),
+    (r"(guaranteed (income|job|visa)|earn \$?\d{3,},?000/month with no experience)", "Contains unrealistic guaranteed earnings or outcome claims"),
+    (r"(bank account details|social security number|ssn required upfront)", "Requests sensitive financial/ID data upfront"),
 ]
 
 LANGUAGE_KEYWORDS = [
     "english", "german", "french", "spanish", "dutch", "japanese", "mandarin",
     "chinese", "korean", "portuguese", "italian", "arabic", "hindi", "tamil", "polish", "swedish",
 ]
+
+STANDARD_CATEGORIES = {
+    "Software Engineering", "Data & AI", "Cybersecurity", "Design",
+    "Product & Project", "Marketing", "Sales", "Customer Support",
+    "Finance & Accounting", "HR & Recruiting", "Operations & Admin",
+    "Writing & Content", "General",
+}
 
 
 def strip_html(raw: str | None) -> str:
@@ -93,17 +166,52 @@ def normalize_key(text: str | None) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def normalize_country_query(raw: str | None) -> str:
+    if not raw:
+        return ""
+    low = raw.strip().lower()
+    if low in ISO_COUNTRY_MAP:
+        return ISO_COUNTRY_MAP[low]
+    for needle, canonical in COUNTRY_HINTS:
+        if low == needle:
+            return canonical
+    return raw.strip()
+
+
+def detect_listing_language(text: str) -> str:
+    low = f" {(text or '')[:800].lower()} "
+    de_hits = sum(1 for w in [" und ", " der ", " die ", " das ", " für ", " mit ", " wir ", " suchen ", " stellenanzeige "] if w in low)
+    nl_hits = sum(1 for w in [" en ", " van ", " het ", " een ", " voor ", " met ", " wij ", " gezocht "] if w in low)
+    fr_hits = sum(1 for w in [" et ", " des ", " les ", " pour ", " nous ", " avec ", " recherchons "] if w in low)
+    es_hits = sum(1 for w in [" y ", " el ", " los ", " las ", " para ", " con ", " buscamos "] if w in low)
+    if de_hits >= 3:
+        return "de"
+    if nl_hits >= 3:
+        return "nl"
+    if fr_hits >= 3:
+        return "fr"
+    if es_hits >= 3:
+        return "es"
+    return "en"
+
+
 def extract_skills(text: str) -> list[str]:
     low = f" {text.lower()} "
     found: list[str] = []
     for kw in SKILL_KEYWORDS:
         pattern = rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])"
         if re.search(pattern, low):
-            canonical = kw.upper() if kw in {"sql", "aws", "gcp", "nlp", "llm", "ai", "sre", "qa", "hr", "crm", "seo", "html", "css", "ci/cd", "ui/ux"} else kw.title()
+            canonical = (
+                kw.upper()
+                if kw in {"sql", "aws", "gcp", "nlp", "llm", "ai", "sre", "qa", "hr", "crm", "seo", "html", "css", "ci/cd", "ui/ux"}
+                else kw.title()
+            )
             if canonical == "Postgres":
                 canonical = "PostgreSQL"
             if canonical == "Golang":
                 canonical = "Go"
+            if canonical == "Fastapi":
+                canonical = "FastAPI"
             if canonical not in found:
                 found.append(canonical)
     return found[:25]
@@ -111,34 +219,38 @@ def extract_skills(text: str) -> list[str]:
 
 def classify_category(title: str, raw_category: str = "") -> str:
     blob = f"{title} {raw_category}".lower()
-    if any(k in blob for k in ["software", "engineer", "developer", "backend", "frontend", "full stack", "fullstack", "devops", "sre", "qa", "mobile", "cloud"]):
+    if any(k in blob for k in ["cybersecurity", "security engineer", "infosec", "penetration", "appsec", "soc analyst"]):
+        return "Cybersecurity"
+    if any(k in blob for k in ["software", "engineer", "developer", "backend", "frontend", "full stack", "fullstack", "devops", "sre", "qa ", "mobile", "cloud engineer", "architect", "ios", "android"]):
         return "Software Engineering"
-    if any(k in blob for k in ["data", "machine learning", "ml", "ai ", "analytics", "scientist", "bi "]):
+    if any(k in blob for k in ["data ", "machine learning", "ml ", "ai ", "analytics", "scientist", "business intelligence", "bi "]):
         return "Data & AI"
-    if any(k in blob for k in ["design", "ux", "ui", "product designer", "graphic"]):
+    if any(k in blob for k in ["design", "ux", "ui", "product designer", "graphic", "brand designer"]):
         return "Design"
-    if any(k in blob for k in ["product manager", "product owner", "program manager", "project manager"]):
+    if any(k in blob for k in ["product manager", "product owner", "program manager", "project manager", "scrum master", "product"]):
         return "Product & Project"
-    if any(k in blob for k in ["marketing", "seo", "content", "growth", "social media", "brand"]):
+    if any(k in blob for k in ["writing", "writer", "editor", "copywriter", "content"]):
+        return "Writing & Content"
+    if any(k in blob for k in ["marketing", "seo", "growth", "social media", "brand", "gtm", "communications"]):
         return "Marketing"
-    if any(k in blob for k in ["sales", "account executive", "business development", "bdr", "sdr"]):
+    if any(k in blob for k in ["sales", "account executive", "account management", "business development", "bdr", "sdr", "partnership", "revenue"]):
         return "Sales"
-    if any(k in blob for k in ["support", "customer success", "helpdesk"]):
+    if any(k in blob for k in ["support", "customer service", "customer success", "helpdesk", "client success"]):
         return "Customer Support"
-    if any(k in blob for k in ["finance", "accountant", "accounting", "audit", "bookkeep"]):
+    if any(k in blob for k in ["finance", "accountant", "accounting", "audit", "bookkeep", "economics", "controller", "treasury"]):
         return "Finance & Accounting"
-    if any(k in blob for k in ["hr", "human resources", "recruit", "talent", "people ops"]):
+    if any(k in blob for k in ["hr ", "human resources", "recruit", "talent", "people ops", "people partner"]):
         return "HR & Recruiting"
-    if any(k in blob for k in ["operations", "admin", "assistant", "coordinator", "legal", "compliance"]):
+    if any(k in blob for k in ["operations", "admin", "assistant", "coordinator", "legal", "compliance", "transformation", "office"]):
         return "Operations & Admin"
-    if raw_category and len(raw_category.strip()) <= 40:
+    if raw_category.strip().title() in STANDARD_CATEGORIES:
         return raw_category.strip().title()
     return "General"
 
 
 def classify_experience(title: str, description: str = "") -> str:
     low = f"{title} {description[:500]}".lower()
-    if any(k in low for k in ["intern", "internship", "graduate", "fresher", "trainee"]):
+    if any(k in low for k in ["intern", "internship", "graduate", "fresher", "trainee", "werkstudent"]):
         return "INTERN_OR_ENTRY"
     if any(k in low for k in ["junior", "jr.", "entry level", "entry-level", "associate"]):
         return "ENTRY"
@@ -152,14 +264,30 @@ def classify_experience(title: str, description: str = "") -> str:
 def infer_country(location: str | None, remote: bool = False) -> tuple[str, Optional[str]]:
     if not location:
         return ("Global" if remote else "Not Specified", None)
-    loc_low = location.lower()
+    loc_low = location.strip().lower()
+
+    # Exact alias match first
+    if loc_low in ISO_COUNTRY_MAP:
+        return (ISO_COUNTRY_MAP[loc_low], None)
+
     for needle, country in COUNTRY_HINTS:
-        if needle in loc_low:
+        if len(needle) <= 3:
+            if re.search(rf"\b{re.escape(needle)}\b", loc_low):
+                parts = [p.strip() for p in re.split(r"[,;/|]", location) if p.strip()]
+                city = parts[0] if parts and parts[0].lower() not in {country.lower(), needle} else None
+                return (country, city)
+        elif needle in loc_low:
             parts = [p.strip() for p in re.split(r"[,;/|]", location) if p.strip()]
-            city = parts[0] if parts and parts[0].lower() != country.lower() else None
+            city = parts[0] if parts and parts[0].lower() not in {country.lower(), needle, "remote", "worldwide"} else None
             return (country, city)
+
+    if remote or "remote" in loc_low:
+        return ("Global", None)
+
     parts = [p.strip() for p in re.split(r"[,;/|]", location) if p.strip()]
-    return (parts[-1] if parts else "Global", parts[0] if len(parts) > 1 else None)
+    last = parts[-1] if parts else "Global"
+    norm_last = normalize_country_query(last)
+    return (norm_last or "Global", parts[0] if len(parts) > 1 else None)
 
 
 def extract_international_evidence(description: str, explicit_visa: Optional[bool] = None, location: str = "") -> dict:
@@ -252,12 +380,7 @@ def parse_salary(raw_salary: str | None, salary_min: Optional[float] = None, sal
     if smin is None and smax is None:
         return None
 
-    mult = 1.0
-    if per == "MONTHLY":
-        mult = 12.0
-    elif per == "HOURLY":
-        mult = 2080.0
-
+    mult = 12.0 if per == "MONTHLY" else (2080.0 if per == "HOURLY" else 1.0)
     fx = APPROX_FX_TO_USD.get(curr, 1.0)
     usd_min = round(smin * mult * fx, 0) if smin is not None else None
     usd_max = round(smax * mult * fx, 0) if smax is not None else None
@@ -279,7 +402,8 @@ def parse_salary(raw_salary: str | None, salary_min: Optional[float] = None, sal
 def evaluate_verification(title: str, description: str, company_name: str, source_name: str, url: str, posting_date: Optional[datetime]) -> dict:
     evidence: list[str] = []
     risks: list[str] = []
-    text = f"{title}\n{strip_html(description)}".lower()
+    plain = strip_html(description)
+    text = f"{title}\n{plain}".lower()
 
     parsed = urlparse(url or "")
     https_ok = parsed.scheme == "https" and bool(parsed.netloc)
@@ -293,9 +417,18 @@ def evaluate_verification(title: str, description: str, company_name: str, sourc
     else:
         risks.append("Employer identity is missing or confidential.")
 
+    # Negation-aware risk matching: skip anti-fraud disclaimers ("never ask for bank account details")
     for pat, reason in SUSPICIOUS_PATTERNS:
-        if re.search(pat, text):
+        for m in re.finditer(pat, text):
+            ctx_start = max(0, m.start() - 75)
+            prefix = text[ctx_start:m.start()]
+            if re.search(NEGATION_PREFIX + r".{0,40}$", prefix):
+                continue
+            # Also skip standard corporate benefit/tax disclaimers mentioning "social security"
+            if "social security" in m.group(0) and any(k in prefix for k in ["medicare", "tax", "benefit", "401k", "equal opportunity", "fraud"]):
+                continue
             risks.append(reason)
+            break
 
     is_expired = False
     if posting_date:
@@ -339,7 +472,6 @@ def evaluate_verification(title: str, description: str, company_name: str, sourc
 
 
 def duplicate_similarity(title_a: str, loc_a: str, desc_a: str, title_b: str, loc_b: str, desc_b: str) -> float:
-    """Multi-signal duplicate confidence score (0.0 to 1.0). Company match is checked before calling."""
     ta, tb = normalize_key(title_a), normalize_key(title_b)
     if not ta or not tb:
         return 0.0
@@ -348,19 +480,14 @@ def duplicate_similarity(title_a: str, loc_a: str, desc_a: str, title_b: str, lo
         return title_sim * 0.6
 
     la, lb = normalize_key(loc_a), normalize_key(loc_b)
-    loc_sim = 1.0 if (la == lb or "remote" in la and "remote" in lb) else SequenceMatcher(None, la, lb).ratio()
+    loc_sim = 1.0 if (la == lb or ("remote" in la and "remote" in lb)) else SequenceMatcher(None, la, lb).ratio()
 
     da, db = normalize_key(desc_a[:600]), normalize_key(desc_b[:600])
-    if da and db:
-        desc_sim = SequenceMatcher(None, da, db).ratio()
-    else:
-        desc_sim = 0.5
-
+    desc_sim = SequenceMatcher(None, da, db).ratio() if (da and db) else 0.5
     return round(0.50 * title_sim + 0.25 * loc_sim + 0.25 * desc_sim, 3)
 
 
 def parse_nl_search_query(query: str) -> dict:
-    """Convert a natural-language job query into structured search filters."""
     low = query.lower()
     filters: dict = {}
 
@@ -380,7 +507,7 @@ def parse_nl_search_query(query: str) -> dict:
         filters["experience_level"] = "SENIOR"
 
     for needle, country in COUNTRY_HINTS:
-        if needle not in {"global", "worldwide", "anywhere"} and re.search(rf"\b{re.escape(needle)}\b", low):
+        if needle not in {"global", "worldwide", "anywhere", "remote"} and re.search(rf"\b{re.escape(needle)}\b", low):
             filters["country"] = country
             break
 
@@ -392,7 +519,6 @@ def parse_nl_search_query(query: str) -> dict:
     if m_sal:
         filters["min_salary_usd"] = int(m_sal.group(1)) * 1000
 
-    # Strip filler words for keyword query
     stop = {
         "find", "show", "me", "jobs", "job", "for", "in", "with", "that", "and", "or",
         "the", "a", "an", "remote", "hybrid", "onsite", "visa", "sponsorship", "sponsor",

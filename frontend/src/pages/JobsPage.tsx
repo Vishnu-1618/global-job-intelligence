@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, Search, Sparkles } from 'lucide-react';
+import { Globe2, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { GLOBAL_COUNTRIES, STANDARD_CATEGORIES } from '../components/GlobalConstants';
 import JobCard from '../components/JobCard';
 import { fetchJobs, getLocalSavedIds, loadLivePublicJobs, toggleLocalSavedJob } from '../services/api';
 import type { Job } from '../types';
@@ -17,16 +18,16 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   const [maxAgeDays, setMaxAgeDays] = useState(15);
   const [sort, setSort] = useState('recent');
 
-  const runSearch = async () => {
+  const runSearch = async (overrides?: { country?: string; maxAgeDays?: number; q?: string }) => {
     setLoading(true);
     try {
       const res = await fetchJobs({
-        q,
-        country,
+        q: overrides?.q ?? q,
+        country: overrides?.country ?? country,
         category,
         work_arrangement: workMode,
         visa_only: visaOnly,
-        max_age_days: maxAgeDays,
+        max_age_days: overrides?.maxAgeDays ?? maxAgeDays,
         sort,
       });
       setJobs(res.items);
@@ -37,7 +38,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
 
   useEffect(() => {
     runSearch();
-  }, [workMode, visaOnly, maxAgeDays, sort, category]);
+  }, [country, workMode, visaOnly, maxAgeDays, sort, category]);
 
   const handleToggleSave = (id: string) => {
     toggleLocalSavedJob(id);
@@ -50,13 +51,22 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
     await runSearch();
   };
 
+  const clearFilters = () => {
+    setQ('');
+    setCountry('');
+    setCategory('');
+    setWorkMode('');
+    setVisaOnly(false);
+    setMaxAgeDays(365);
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{title}</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Resume-independent discovery across permitted global sources • Default window: last {maxAgeDays} days
+            Resume-independent discovery across permitted global sources • Showing last {maxAgeDays === 365 ? 'all active' : `${maxAgeDays} days`}
           </p>
         </div>
         <button
@@ -88,18 +98,27 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
               onChange={(e) => setQ(e.target.value)}
               placeholder={
                 showNlHint
-                  ? 'Try: "python", "marketing", "data engineer", or company name...'
+                  ? 'Search by role, skill, company, or keyword (e.g., Python, React, Marketing)...'
                   : 'Search title, skill, keyword, or company...'
               }
               className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-400"
             />
           </div>
-          <input
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            placeholder="Country / region (e.g. Germany)"
-            className="md:w-52 px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30"
-          />
+
+          <div className="relative md:w-60">
+            <Globe2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <select
+              value={country}
+              onChange={(e) => setCountry(e.target.value)}
+              aria-label="Filter by country"
+              className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+            >
+              {GLOBAL_COUNTRIES.map((c) => (
+                <option key={c.label} value={c.value}>{c.label}</option>
+              ))}
+            </select>
+          </div>
+
           <button
             type="submit"
             className="px-5 py-2.5 rounded-xl gradient-brand text-white text-sm font-semibold shadow-sm hover:opacity-95 transition-opacity"
@@ -112,22 +131,19 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
           <select
             value={category}
             onChange={(e) => setCategory(e.target.value)}
+            aria-label="Filter by category"
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
           >
             <option value="">All Categories</option>
-            <option value="Software Engineering">Software Engineering</option>
-            <option value="Data & AI">Data & AI</option>
-            <option value="Design">Design</option>
-            <option value="Product & Project">Product & Project</option>
-            <option value="Marketing">Marketing</option>
-            <option value="Sales">Sales</option>
-            <option value="Customer Support">Customer Support</option>
-            <option value="Operations & Admin">Operations & Admin</option>
+            {STANDARD_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>{cat}</option>
+            ))}
           </select>
 
           <select
             value={workMode}
             onChange={(e) => setWorkMode(e.target.value)}
+            aria-label="Filter by work mode"
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
           >
             <option value="">Any Work Mode</option>
@@ -139,6 +155,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
           <select
             value={maxAgeDays}
             onChange={(e) => setMaxAgeDays(Number(e.target.value))}
+            aria-label="Filter by posting age"
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
           >
             <option value={10}>Last 10 days</option>
@@ -151,6 +168,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
           <select
             value={sort}
             onChange={(e) => setSort(e.target.value)}
+            aria-label="Sort results"
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
           >
             <option value="recent">Sort: Most Recent</option>
@@ -169,8 +187,16 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
         </div>
       </form>
 
-      <div className="text-xs font-medium text-slate-500">
-        Showing <span className="text-slate-900 font-semibold">{jobs.length}</span> active job(s)
+      <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <span>
+          Showing <span className="text-slate-900 font-semibold">{jobs.length}</span> active job(s)
+          {country ? ` in ${country}` : ''}
+        </span>
+        {(q || country || category || workMode || visaOnly) && (
+          <button onClick={clearFilters} className="text-blue-600 hover:underline font-semibold">
+            Clear all filters
+          </button>
+        )}
       </div>
 
       {loading ? (
@@ -180,11 +206,37 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
           ))}
         </div>
       ) : jobs.length === 0 ? (
-        <div className="glass-card rounded-2xl p-10 text-center">
-          <p className="font-semibold text-slate-800">No jobs matched these filters</p>
-          <p className="text-sm text-slate-500 mt-1">
-            Try expanding the posting date window (e.g., Last 30 days) or clearing a filter.
+        <div className="glass-card rounded-2xl p-10 text-center space-y-3">
+          <p className="font-semibold text-slate-900">
+            No matching listings found{country ? ` for ${country}` : ''}
           </p>
+          <p className="text-sm text-slate-500 max-w-xl mx-auto">
+            Results depend strictly on the permitted job sources currently connected (Remotive, Arbeitnow, Jobicy) and the selected freshness window. No fake jobs are generated to fill empty country searches.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
+            {maxAgeDays < 365 && (
+              <button
+                onClick={() => setMaxAgeDays(365)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Expand to All Active Dates
+              </button>
+            )}
+            {country && country !== 'Global' && (
+              <button
+                onClick={() => setCountry('Global')}
+                className="px-4 py-2 rounded-xl gradient-brand text-white text-xs font-semibold"
+              >
+                Show Global / Remote Jobs
+              </button>
+            )}
+            <button
+              onClick={clearFilters}
+              className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+            >
+              Reset All Filters
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

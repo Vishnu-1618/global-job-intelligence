@@ -1,23 +1,19 @@
 # PROJECT_EXECUTION_STATE
 
-## Completed
-- [x] Project Overview, SRS, TAD read and implemented
-- [x] GitHub repo: `https://github.com/Vishnu-1618/global-job-intelligence` (`main`)
-- [x] Vercel frontend deployed & live: `https://global-job-intelligence-eight.vercel.app`
-- [x] Added scheduled sync workflow: `.github/workflows/scheduled-sync.yml` (every 12h cron)
-- [x] Fixed CI workflow: `python -m pytest -v` (was missing `backend/` on `sys.path`)
-- [x] Added SRS backend endpoints: `POST /jobs/expire-stale`, `POST /jobs/{id}/cover-letter`, `POST /jobs/{id}/interview-prep`, `POST /resumes/optimize`, `GET /users/me/export`, `DELETE /users/me`, `GET /admin/overview`
-- [x] Added `postgres://` -> `postgresql://` URL normalization for Render/Supabase
-- [x] Added Cover Letter & Interview Prep section to `JobDetailPage.tsx`
-- [x] All 7 backend tests pass locally
+## Production Services (Live & Verified)
+- **GitHub:** `https://github.com/Vishnu-1618/global-job-intelligence` (`main`, commit `b614224`, **CI passing**)
+- **Vercel Frontend:** `https://global-job-intelligence-eight.vercel.app` (env `VITE_API_BASE_URL` set to Render API, redeploying `dpl_6v78DKSDQHNUwrpXxUew1YonQXqQ`)
+- **Render FastAPI Backend:** `https://global-job-intelligence-api.onrender.com` (**Live**, Free tier, `GET /api/v1/health` 200 OK, CORS verified)
+- **Live Job Sync Verified on Render:**
+  - Remotive: `COMPLETED` (12 fetched, 12 created)
+  - Arbeitnow: `COMPLETED` (20 fetched, 18 created, 2 consolidated)
+  - Jobicy: `COMPLETED` (20 fetched, 20 created)
+  - The Muse: `403 Forbidden` (fault-isolated, not bypassed)
+  - Total indexed: **50 unique active jobs**, **52 source records**, **32 companies**, **7 flagged suspicious**
+- **GitHub Actions Scheduled Sync:** `.github/workflows/scheduled-sync.yml` (every 12h), `BACKEND_URL` variable configured.
+- **Supabase PostgreSQL + pgvector:** Project `global-job-intelligence` (`vowalufzkxyinzldehaw`, `ap-south-1`, `ACTIVE_HEALTHY`, `pgvector 0.8.2`, `pgcrypto 1.3`, 17 tables migrated, 4 connector records seeded & verified).
 
-## Waiting on User (Exact Approval Boundaries)
-1. **Render sign-in required in Antigravity browser pane** (`https://dashboard.render.com/login-next`). Separate browser login is not accessible to Antigravity.
-2. **Supabase DB choice:** Confirm whether to restore one of the 3 paused projects (`Job_Scrapper`, `Scraper`, `Vishnu-1618's Project`) OR create a new free project `global-job-intelligence` in org `Vishnu R` (`ap-south-1`).
-3. **Optional `LLM_API_KEY`:** If you want Gemini/OpenAI generative replies instead of rule-based fallback, enter it on Render env vars (never paste secrets in chat).
-
-## Exact Next Action (After User Replies)
-1. Resume Render browser subagent `a296b0e5-c022-4b22-8467-be698f77fe68` to deploy Blueprint `render.yaml` (`Vishnu-1618/global-job-intelligence`, free tier).
-2. Restore/create Supabase project, run `backend/schema.sql` (with `pgvector`).
-3. Set Render env vars (`DATABASE_URL`, `CORS_ORIGINS=https://global-job-intelligence-eight.vercel.app`) & Vercel `VITE_API_BASE_URL` + GitHub repo var `BACKEND_URL`.
-4. Verify live end-to-end Frontend -> Render -> Supabase -> CI!
+## Remaining Manual Security Steps (Cannot Be Automated Without Secret/Approval)
+1. **Paste Supabase `DATABASE_URL` into Render:** Because Supabase does not expose the database password via MCP, Render currently runs on local SQLite (`sqlite:///./global_jobs.db`, ephemeral on free tier). Copy the **Session Pooler** URI from Supabase (`Connect` button on `global-job-intelligence`) and set it as `DATABASE_URL` in Render → `global-job-intelligence-api` → Environment.
+2. **Optional `LLM_API_KEY`:** Set `LLM_PROVIDER=gemini` (or `openai`) + `LLM_API_KEY` in Render Environment for generative AI replies (currently running `rule_based_fallback`).
+3. **Supabase RLS Advisory:** 17 tables in `public` currently have RLS disabled (flagged by Supabase advisor). Review and enable RLS once backend connects via Postgres credentials.

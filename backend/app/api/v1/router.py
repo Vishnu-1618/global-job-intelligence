@@ -31,7 +31,14 @@ from app.models.entities import (
     User,
     UserPreference,
 )
-from app.services.intelligence import parse_nl_search_query
+from app.services.intelligence import (
+    classify_category,
+    detect_listing_language,
+    evaluate_verification,
+    infer_country,
+    normalize_country_query,
+    parse_nl_search_query,
+)
 from app.services.llm_adapter import generate_assistant_reply
 from app.services.resume_parser import analyze_resume_text, extract_text_from_bytes, score_job_compatibility
 
@@ -160,6 +167,7 @@ def _serialize_job(job: Job, include_details: bool = False, resume_skills: Optio
         "experience_level": job.experience_level,
         "skills": job.required_skills or [],
         "language_requirements": job.language_requirements or [],
+        "listing_language": detect_listing_language(f"{job.normalized_title} {job.description}"),
         "visa_sponsorship_status": job.visa_sponsorship_status,
         "visa_evidence": job.visa_evidence,
         "relocation_status": job.relocation_status,
@@ -223,7 +231,9 @@ def _get_active_resume_skills(db: Session, user: Optional[User]) -> list[str]:
 @router.get("/health")
 def health(db: Session = Depends(get_db)):
     job_count = db.query(func.count(Job.id)).scalar() or 0
-    return {"status": "ok", "jobs_indexed": job_count, "llm_provider": get_settings().LLM_PROVIDER}
+    db_url = get_settings().normalized_database_url
+    db_engine = "postgresql" if db_url.startswith("postgresql") else "sqlite"
+    return {"status": "ok", "jobs_indexed": job_count, "llm_provider": get_settings().LLM_PROVIDER, "database_engine": db_engine}
 
 
 @router.get("/sources")
@@ -370,7 +380,11 @@ def list_jobs(
             or_(Job.normalized_title.ilike(like), Job.description.ilike(like), Company.name.ilike(like))
         )
     if country:
-        query = query.filter(Job.country.ilike(f"%{country.strip()}%"))
+        norm_country = normalize_country_query(country)
+        if norm_country.lower() in {"global", "remote"}:
+            query = query.filter(or_(Job.country.ilike("Global"), Job.work_arrangement == "REMOTE"))
+        else:
+            query = query.filter(or_(Job.country.ilike(norm_country), Job.country.ilike(f"%{norm_country}%")))
     if category:
         query = query.filter(Job.job_category.ilike(f"%{category.strip()}%"))
     if work_arrangement:
@@ -831,6 +845,38 @@ def expire_stale_jobs(max_age_days: int = Query(default=60, ge=15, le=180), db: 
         j.verification_status = "EXPIRED"
     db.commit()
     return {"expired_count": len(stale), "cutoff": cutoff.isoformat()}
+
+
+@router.post("/jobs/reprocess")
+def reprocess_jobs(db: Session = Depends(get_db)):
+    """Re-normalize country names, English categories, and verification flags safely in place."""
+    jobs = db.query(Job).options(joinedload(Job.company), joinedload(Job.verifications)).all()
+    updated = 0
+    for j in jobs:
+        new_country, new_city = infer_country(j.normalized_location, j.work_arrangement == "REMOTE")
+        new_cat = classify_category(j.normalized_title, j.job_category)
+        verif = evaluate_verification(
+            j.normalized_title, j.description, j.company.name if j.company else "Unknown",
+            j.primary_source_name, j.primary_application_url, j.posting_date,
+        )
+        changed = (j.country != new_country or j.job_category != new_cat or j.verification_status != verif["verification_status"])
+        j.country = new_country[:100]
+        if new_city:
+            j.city = new_city[:120]
+        j.job_category = new_cat[:100]
+        j.verification_status = verif["verification_status"]
+        j.availability_status = "EXPIRED" if verif["verification_status"] == "EXPIRED" else "ACTIVE"
+        if j.verifications:
+            latest = j.verifications[-1]
+            latest.verification_status = verif["verification_status"]
+            latest.verification_evidence = verif["verification_evidence"]
+            latest.risk_indicators = verif["risk_indicators"]
+            latest.confidence_level = verif["confidence_level"]
+            latest.explanation = verif["explanation"]
+        if changed:
+            updated += 1
+    db.commit()
+    return {"total": len(jobs), "updated": updated}
 
 
 @router.post("/jobs/{job_id}/cover-letter")
