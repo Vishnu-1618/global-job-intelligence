@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote, unquote
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +34,16 @@ class Settings(BaseSettings):
             url = "postgresql+psycopg2://" + url[len("postgres://"):]
         elif url.startswith("postgresql://"):
             url = "postgresql+psycopg2://" + url[len("postgresql://"):]
+
+        # Safely percent-encode special characters (e.g. '@') inside the password
+        if url.startswith("postgresql") and "://" in url and "@" in url:
+            scheme, rest = url.split("://", 1)
+            userinfo, host_and_path = rest.rsplit("@", 1)
+            if ":" in userinfo:
+                user, raw_pass = userinfo.split(":", 1)
+                safe_pass = quote(unquote(raw_pass), safe="")
+                url = f"{scheme}://{user}:{safe_pass}@{host_and_path}"
+
         if url.startswith("postgresql") and ("supabase.co" in url or "pooler.supabase.com" in url) and "sslmode=" not in url:
             sep = "&" if "?" in url else "?"
             url = f"{url}{sep}sslmode=require"

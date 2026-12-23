@@ -97,6 +97,8 @@ def test_country_normalization_and_negation_verification():
     assert Settings(DATABASE_URL="postgres://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql+psycopg2://u:p@aws-0-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
     assert Settings(DATABASE_URL="postgresql://u:p@aws-1-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql+psycopg2://u:p@aws-1-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
     assert Settings(DATABASE_URL="postgresql://u:p@db.x.supabase.co:5432/postgres?sslmode=verify-full").normalized_database_url.endswith("sslmode=verify-full")
+    # Unencoded '@' inside password must be safely percent-encoded
+    assert Settings(DATABASE_URL="postgresql://postgres.ref:my@pass#1@aws-1-ap-south-1.pooler.supabase.com:5432/postgres").normalized_database_url == "postgresql+psycopg2://postgres.ref:my%40pass%231@aws-1-ap-south-1.pooler.supabase.com:5432/postgres?sslmode=require"
     assert infer_country("Duitsland", False)[0] == "Germany"
     assert infer_country("Deutschland", False)[0] == "Germany"
     assert infer_country("Remote", True)[0] == "Global"
