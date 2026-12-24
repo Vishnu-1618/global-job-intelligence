@@ -74,6 +74,19 @@ export function SettingsPage() {
     }[]
   >([]);
 
+  const [portalMatrix, setPortalMatrix] = useState<
+    {
+      portal_name: string;
+      source_url: string;
+      access_method: string;
+      robots_policy: string;
+      http_status: number | null;
+      status: string;
+      error_details: string;
+      next_permitted_action: string;
+    }[]
+  >([]);
+
   useEffect(() => {
     fetchSources().then(setSources);
     const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
@@ -82,6 +95,12 @@ export function SettingsPage() {
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (d?.sources) setCoverage(d.sources);
+        })
+        .catch(() => null);
+      fetch(`${apiBase}/sources/portal-matrix`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.portals) setPortalMatrix(d.portals);
         })
         .catch(() => null);
     }
@@ -125,6 +144,45 @@ export function SettingsPage() {
                   <td className="py-2.5 pr-3 text-slate-700">{c.last_run_fetched}</td>
                   <td className="py-2.5 pr-3 text-emerald-700 font-medium">{c.last_run_created}</td>
                   <td className="py-2.5 text-slate-500">{c.last_run_summary || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {portalMatrix.length > 0 && (
+        <div className="glass-card rounded-2xl p-5 space-y-3 overflow-x-auto">
+          <div>
+            <h2 className="font-semibold text-slate-900 text-sm">15 Target Indian Job Portals — Investigation Matrix</h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Truthful access status from live robots.txt and HTTP checks. Restricted portals are never bypassed.
+            </p>
+          </div>
+          <table className="w-full text-xs text-left min-w-[720px]">
+            <thead className="text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="py-2 pr-3">Portal</th>
+                <th className="py-2 pr-3">Status</th>
+                <th className="py-2 pr-3">Method</th>
+                <th className="py-2 pr-3">Robots / HTTP</th>
+                <th className="py-2 pr-3">Finding</th>
+                <th className="py-2">Next Permitted Option</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {portalMatrix.map((p) => (
+                <tr key={p.portal_name}>
+                  <td className="py-2 pr-3 font-semibold text-slate-800">{p.portal_name}</td>
+                  <td className="py-2 pr-3">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${p.status === 'RESTRICTED' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'}`}>
+                      {p.status}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3 text-slate-600">{p.access_method}</td>
+                  <td className="py-2 pr-3 text-slate-600">{p.robots_policy} / {p.http_status ?? '—'}</td>
+                  <td className="py-2 pr-3 text-slate-500">{p.error_details}</td>
+                  <td className="py-2 text-slate-600">{p.next_permitted_action}</td>
                 </tr>
               ))}
             </tbody>

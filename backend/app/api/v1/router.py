@@ -49,6 +49,7 @@ from app.services.intelligence import (
 )
 from app.services.llm_adapter import generate_assistant_reply, get_ai_provider_status
 from app.services.embeddings import compute_hybrid_match, generate_embedding
+from app.services.rag import run_rag_query
 from app.services.resume_parser import analyze_resume_text, extract_text_from_bytes, score_job_compatibility
 
 router = APIRouter()
@@ -1724,3 +1725,35 @@ def sources_portal_matrix():
         "portals": PORTAL_INVESTIGATION_MATRIX,
         "active_alternative_sources": "Official employer ATS boards (Greenhouse, Greenhouse India, Lever, Ashby, SmartRecruiters) + public APIs (Arbeitnow, Himalayas, Jobicy, Remotive, RemoteOK, Working Nomads).",
     }
+
+
+class RagAskIn(BaseModel):
+    question: str = Field(min_length=2, max_length=1500)
+    resume_text: Optional[str] = Field(default=None, max_length=20000)
+    country: Optional[str] = None
+    top_k: int = Field(default=6, ge=1, le=12)
+
+
+@router.post("/rag/ask")
+async def rag_ask(
+    body: RagAskIn,
+    db: Session = Depends(get_db),
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Grounded Retrieval-Augmented Generation (RAG) endpoint with source citations & honest flags."""
+    q = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)))
+    )
+    if body.country:
+        norm_c = normalize_country_query(body.country)
+        q = q.filter(or_(Job.country.ilike(norm_c), Job.normalized_location.ilike(f"%{norm_c}%")))
+    jobs = q.order_by(Job.posting_date.desc().nullslast()).limit(100).all()
+    job_dicts = [_serialize_job(j) for j in jobs]
+
+    resume_skills = _get_active_resume_skills(db, user)
+    if body.resume_text and len(body.resume_text.strip()) >= 15:
+        resume_skills = list(dict.fromkeys(resume_skills + analyze_resume_text(body.resume_text)["explicit_skills"]))
+
+    return await run_rag_query(body.question, job_dicts, resume_skills=resume_skills or None, top_k=body.top_k)

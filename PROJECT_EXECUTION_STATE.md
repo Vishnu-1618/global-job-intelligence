@@ -1,20 +1,20 @@
 # PROJECT_EXECUTION_STATE
 
-## Production Status — INDIA-FIRST STRICT FRESHER PLATFORM VERIFIED (Commit `fcd2034`)
-- **GitHub:** `https://github.com/Vishnu-1618/global-job-intelligence` (`main`, commit `fcd2034`)
+## Production Status — INDIA-FIRST STRICT FRESHER PLATFORM VERIFIED (Commit `c3c617a`)
+- **GitHub:** `https://github.com/Vishnu-1618/global-job-intelligence` (`main`, commit `c3c617a`)
 - **Vercel Frontend:** `https://global-job-intelligence-eight.vercel.app` (HTTP `200`, `GlobalJobIQ — Fresher AI Intelligence`)
 - **Render Backend:** `https://global-job-intelligence-api.onrender.com` (HTTP `200`, `database_engine: "postgresql"`, `REQUIRE_POSTGRES=true`, `llm_provider: "rule_based"`)
 - **Supabase PostgreSQL + pgvector:** `global-job-intelligence` (`vowalufzkxyinzldehaw`, `ap-south-1`, `ACTIVE_HEALTHY`, Postgres `17.12.0.012`, `pgvector 0.8.2`, **17/17 tables RLS enabled**)
 
-## Verified Production Totals (Post-`fcd2034` Live Sync)
+## Verified Production Totals (Post-`c3c617a`)
 - **`188` total fresher-only jobs** (**`149` active**, **`39` `EXPIRED`**, **`0` non-fresher rows**)
 - **`83` recent ≤15d**, **`43` ≤7d**, **`8` ≤24h**, **`0` unknown posting dates**
 - **`11` active India fresher jobs** (`Rubrik` ×2, `Paytm` ×4 incl. Tamil-fluent remote, `Sigmoid` ×1, `Eurofins` ×2, `Zeta` ×1, `FamPay` ×1), **`0` Tamil Nadu onsite**
 - **`257` source records preserved** (**`53` multi-source consolidated jobs**)
 - **`31` official/verified employers**, **`143` `VERIFIED`** (`96%` of active), **`5` `PARTIALLY_VERIFIED`**, **`1` `SUSPICIOUS`**
 - **Breakdown:** **`130` Internship**, **`19` Full-Time Fresher** (`11` Graduate Programme, `3` Entry Level - Fresher Confirmed, `2` Fresher Eligible, `2` Graduate Trainee)
-- **Top Features Live:** ETag/Last-Modified conditional requests + `401`/`403` circuit-breaker in `browser_adapter.py`; `Greenhouse India` fresher-title pre-filter; unified Find Jobs (tabs + NL smart search); 3-tab AI Career Assistant; Resume-to-Job comparator.
-- **Tests:** Local `python -m pytest -v` **18/18 passed** (`2.55s`); `tsc -b` + `vite build` **0 errors** (`8.81s`).
+- **Live Endpoints Verified:** `/health`, `/ai/status`, `/sources/portal-matrix` (`15` portals: `0` connected, `6` restricted, `9` unavailable), `/jobs/semantic-match` (`is_semantic: false`, `lexical_hash_similarity_384d`, `vector_dim: 384`, `llm_generated: false`).
+- **Tests:** Local `python -m pytest -v` **22/22 passed** (`4.72s`); `tsc -b` + `vite build` **0 errors** (`9.49s`).
 
 ## Honest Remaining Limitations
 - **5,000–10,000 fresher target & India/TN volume:** Maximized legitimate no-auth official fresher boards (**`20` → `138` active**). Under strict fresher-only filtering, `india_jobs` is `2` (`tamil_nadu_jobs: 0`). Scaling Indian fresher coverage requires authorized commercial APIs (`ADZUNA_APP_ID`/`ADZUNA_APP_KEY`, `RAPIDAPI_KEY` for JSearch, or Naukri/Internshala/LinkedIn partner APIs).
