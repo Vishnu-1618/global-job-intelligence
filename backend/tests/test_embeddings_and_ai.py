@@ -29,7 +29,8 @@ def test_hybrid_match_transparent_breakdown():
     assert "Python" in res["matched_skills"]
     assert "Docker" in res["missing_skills"]
     assert 0 <= res["match_score"] <= 100
-    assert "semantic_similarity_384d" in res["components"]
+    assert res["is_semantic"] is False
+    assert "lexical_hash_similarity_384d" in res["components"]
 
 
 def test_ai_status_and_ollama_probe_never_expose_secrets():

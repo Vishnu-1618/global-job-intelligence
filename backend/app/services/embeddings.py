@@ -133,11 +133,24 @@ def compute_hybrid_match(
     job_skills: list[str],
     fresher_eligible: bool,
     resume_embedding: Optional[list[float]] = None,
+    resume_backend: Optional[str] = None,
 ) -> dict:
-    """Transparent multi-signal fresher job match (semantic 384-dim + skills + keywords + eligibility)."""
-    r_emb, emb_backend = (resume_embedding, "cached_384") if resume_embedding else generate_embedding(resume_text)
-    j_emb, _ = generate_embedding(f"{job_title}\n{job_description[:1500]}")
-    sem_sim = cosine_similarity(r_emb, j_emb)
+    """Transparent multi-signal fresher job match (384-dim vector + skills + keywords + eligibility).
+
+    Honesty guarantee: `is_semantic` is True ONLY when a genuine neural embedding model
+    (`local_all_minilm_l6_v2` or `hf_all_minilm_l6_v2`) generated the vectors.
+    `deterministic_hash_384` is explicitly labeled as non-semantic lexical feature hashing.
+    """
+    if resume_embedding:
+        r_emb = resume_embedding
+        emb_backend = resume_backend or "deterministic_hash_384"
+    else:
+        r_emb, emb_backend = generate_embedding(resume_text)
+    j_emb, j_backend = generate_embedding(f"{job_title}\n{job_description[:1500]}")
+    # Prevent cross-model vector comparisons
+    compatible = (emb_backend == j_backend) or (emb_backend == "cached_384")
+    is_semantic = emb_backend in {"local_all_minilm_l6_v2", "hf_all_minilm_l6_v2"}
+    vec_sim = cosine_similarity(r_emb, j_emb) if compatible else 0.0
 
     r_sk_low = {s.lower(): s for s in resume_skills}
     matched_skills = [s for s in job_skills if s.lower() in r_sk_low]
@@ -149,18 +162,19 @@ def compute_hybrid_match(
     kw_ratio = (len(r_tokens & t_tokens) / len(t_tokens)) if t_tokens else 0.0
 
     elig_bonus = 1.0 if fresher_eligible else 0.0
-    # Weighted transparent formula (sums to 100)
     score = round(
-        (sem_sim * 40.0)
+        (vec_sim * 40.0)
         + (skill_ratio * 35.0)
         + (kw_ratio * 15.0)
         + (elig_bonus * 10.0),
         1,
     )
+    sim_label = "semantic_similarity_384d" if is_semantic else "lexical_hash_similarity_384d"
     return {
         "match_score": min(100.0, score),
+        "is_semantic": is_semantic,
         "components": {
-            "semantic_similarity_384d": round(sem_sim * 100, 1),
+            sim_label: round(vec_sim * 100, 1),
             "skill_overlap": round(skill_ratio * 100, 1),
             "title_keyword_match": round(kw_ratio * 100, 1),
             "fresher_eligibility_check": 100 if fresher_eligible else 0,
@@ -171,8 +185,8 @@ def compute_hybrid_match(
         "missing_skills": missing_skills,
         "llm_generated": False,
         "explanation": (
-            f"Score combines 384-dim cosine similarity ({round(sem_sim*100,1)}%), "
-            f"skill overlap ({len(matched_skills)}/{len(job_skills)}), "
+            f"Score combines {'neural semantic' if is_semantic else 'non-semantic lexical hash'} 384-dim similarity "
+            f"({round(vec_sim*100,1)}%), skill overlap ({len(matched_skills)}/{len(job_skills)}), "
             f"title keywords ({round(kw_ratio*100,1)}%), and fresher eligibility."
         ),
     }

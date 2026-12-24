@@ -1669,18 +1669,58 @@ def semantic_match_jobs(body: SemanticMatchIn, db: Session = Depends(get_db)):
             job_skills=j.required_skills or [],
             fresher_eligible=is_fresher,
             resume_embedding=r_emb,
+            resume_backend=emb_backend,
         )
         item = _serialize_job(j)
         item["semantic_match"] = match
         ranked.append((match["match_score"], item))
 
     ranked.sort(key=lambda pair: pair[0], reverse=True)
+    is_sem = emb_backend in {"local_all_minilm_l6_v2", "hf_all_minilm_l6_v2"}
     return {
         "embedding_backend": emb_backend,
+        "is_semantic": is_sem,
         "vector_dim": 384,
         "llm_generated": False,
         "extracted_resume_skills": resume_skills,
         "total_candidates": len(ranked),
         "items": [it for _, it in ranked[:body.limit]],
-        "notice": "Transparent 384-dim semantic + skill overlap ranking (compatible with all-MiniLM-L6-v2). No paid API key required.",
+        "notice": (
+            "Neural 384-dim semantic + skill overlap ranking (all-MiniLM-L6-v2)."
+            if is_sem
+            else "Non-semantic lexical 384-dim hash fallback + skill overlap ranking (install sentence-transformers or set HF_TOKEN for neural MiniLM embeddings)."
+        ),
+    }
+
+
+PORTAL_INVESTIGATION_MATRIX = [
+    {"portal_name": "LinkedIn Jobs", "source_url": "https://www.linkedin.com/jobs/", "access_method": "Official Partner API / Web", "authorization_status": "PARTNER_REQUIRED", "robots_policy": "DISALLOW", "http_status": None, "status": "RESTRICTED", "error_details": "robots.txt explicitly disallows automated access", "next_permitted_action": "Apply for LinkedIn Talent Solutions partner API or use JSearch aggregator"},
+    {"portal_name": "Indeed India", "source_url": "https://in.indeed.com/", "access_method": "Official Publisher API / Web", "authorization_status": "PARTNER_REQUIRED", "robots_policy": "ALLOW", "http_status": 403, "status": "RESTRICTED", "error_details": "HTTP 403 Forbidden to automated requests", "next_permitted_action": "Use authorized Indeed Publisher / JSearch RapidAPI feed"},
+    {"portal_name": "Naukri", "source_url": "https://www.naukri.com/fresher-jobs", "access_method": "Authorized Partner Feed / Web", "authorization_status": "PARTNER_REQUIRED", "robots_policy": "TIMEOUT", "http_status": None, "status": "RESTRICTED", "error_details": "ReadTimeout on robots.txt and listing page", "next_permitted_action": "Use employer official ATS boards or authorized Naukri API"},
+    {"portal_name": "Glassdoor", "source_url": "https://www.glassdoor.co.in/", "access_method": "Official API / Web", "authorization_status": "PARTNER_REQUIRED", "robots_policy": "ALLOW", "http_status": 403, "status": "RESTRICTED", "error_details": "HTTP 403 Forbidden to automated requests", "next_permitted_action": "Use authorized JSearch RapidAPI aggregator"},
+    {"portal_name": "Foundit", "source_url": "https://www.foundit.in/", "access_method": "JS SPA (No SSR JSON-LD/RSS)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "No public RSS or SSR schema.org JobPosting nodes", "next_permitted_action": "GitHub Actions Playwright worker only if terms permit"},
+    {"portal_name": "Shine", "source_url": "https://www.shine.com/job-search/fresher-jobs", "access_method": "JS SPA (No SSR JobPosting)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "Page loads JSON-LD shell without JobPosting objects", "next_permitted_action": "Official employer ATS cross-discovery or partner feed"},
+    {"portal_name": "Internshala", "source_url": "https://internshala.com/internships/", "access_method": "JS SPA (No SSR JobPosting)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "No public API, RSS, or SSR JobPosting nodes", "next_permitted_action": "Partner integration or manual outbound link"},
+    {"portal_name": "Freshersworld", "source_url": "https://www.freshersworld.com/jobs/jobsearch/fresher-jobs", "access_method": "Public RSS /feed + JS HTML", "authorization_status": "PUBLIC_ACCESS_AVAILABLE", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "/feed returns 1 malformed template item (#!job_role!#)", "next_permitted_action": "Re-check /feed periodically when upstream template stabilizes"},
+    {"portal_name": "TimesJobs", "source_url": "https://www.timesjobs.com/", "access_method": "JS HTML (No JSON-LD/RSS)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "No public API, RSS, or JobPosting JSON-LD", "next_permitted_action": "Authorized partner feed or official employer ATS"},
+    {"portal_name": "Hirist", "source_url": "https://www.hirist.tech/", "access_method": "JS SPA (No SSR JobPosting)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "No SSR schema.org JobPosting nodes", "next_permitted_action": "Authorized partner feed or official employer ATS"},
+    {"portal_name": "Instahyre", "source_url": "https://www.instahyre.com/search-jobs/", "access_method": "Web", "authorization_status": "AUTH_REQUIRED", "robots_policy": "ALLOW", "http_status": 403, "status": "RESTRICTED", "error_details": "HTTP 403 Forbidden to automated requests", "next_permitted_action": "Authorized partner API only"},
+    {"portal_name": "Cutshort", "source_url": "https://cutshort.io/jobs/fresher-jobs", "access_method": "JS SPA (No SSR JobPosting)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "No SSR schema.org JobPosting nodes", "next_permitted_action": "Authorized partner feed or official employer ATS"},
+    {"portal_name": "Wellfound", "source_url": "https://wellfound.com/jobs", "access_method": "JS SPA (No SSR JobPosting)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "No public API or SSR JobPosting nodes", "next_permitted_action": "Official startup ATS boards (Greenhouse/Lever/Ashby)"},
+    {"portal_name": "Apna", "source_url": "https://apna.co/jobs", "access_method": "JS SPA (No SSR JobPosting)", "authorization_status": "NOT_CONFIGURED", "robots_policy": "ALLOW", "http_status": 200, "status": "UNAVAILABLE", "error_details": "No SSR schema.org JobPosting nodes", "next_permitted_action": "Authorized partner feed"},
+    {"portal_name": "WorkIndia", "source_url": "https://www.workindia.in/jobs/", "access_method": "Web", "authorization_status": "PARTNER_REQUIRED", "robots_policy": "HTTP_403", "http_status": 403, "status": "RESTRICTED", "error_details": "HTTP 403 on robots.txt and listing page", "next_permitted_action": "Authorized partner API only"},
+]
+
+
+@router.get("/sources/portal-matrix")
+def sources_portal_matrix():
+    """Evidence-based investigation matrix for all 15 target Indian job portals."""
+    return {
+        "total_portals_investigated": len(PORTAL_INVESTIGATION_MATRIX),
+        "last_audited_at": "2026-12-24T05:15:28Z",
+        "connected_count": 0,
+        "restricted_count": sum(1 for p in PORTAL_INVESTIGATION_MATRIX if p["status"] == "RESTRICTED"),
+        "unavailable_count": sum(1 for p in PORTAL_INVESTIGATION_MATRIX if p["status"] == "UNAVAILABLE"),
+        "portals": PORTAL_INVESTIGATION_MATRIX,
+        "active_alternative_sources": "Official employer ATS boards (Greenhouse, Greenhouse India, Lever, Ashby, SmartRecruiters) + public APIs (Arbeitnow, Himalayas, Jobicy, Remotive, RemoteOK, Working Nomads).",
     }
