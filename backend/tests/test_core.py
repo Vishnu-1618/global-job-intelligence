@@ -190,7 +190,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         cov_res = client.get("/api/v1/sources/coverage")
         assert cov_res.status_code == 200
-        assert len(cov_res.json()["sources"]) == 16
+        assert len(cov_res.json()["sources"]) == 17
 
         hyb_res = client.get("/api/v1/search/hybrid?q=python+fresher+intern")
         assert hyb_res.status_code == 200
