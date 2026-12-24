@@ -18,7 +18,7 @@ jobs:
             exit 0
           fi
           BASE="${BACKEND_URL%/}"
-          for SRC in "SmartRecruiters" "Greenhouse%20India" "Ashby" "Lever" "RemoteOK" "Working%20Nomads" "Jobicy%20India" "Greenhouse" "Jobicy%20Global" "Himalayas" "Remotive" "Arbeitnow" "Jobicy"; do
+          for SRC in "ApprenticeshipIndia" "SmartRecruiters" "Greenhouse%20India" "Ashby" "Lever" "RemoteOK" "Working%20Nomads" "Jobicy%20India" "Greenhouse" "Jobicy%20Global" "Himalayas" "Remotive" "Arbeitnow" "Jobicy"; do
             echo "Syncing $SRC..."
             curl -sf --max-time 120 -X POST "${BASE}/api/v1/sources/sync?source=${SRC}&limit_per_source=30" || echo "$SRC sync returned non-200"
           done

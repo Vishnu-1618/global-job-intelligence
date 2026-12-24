@@ -169,7 +169,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         src_res = client.get("/api/v1/sources")
         assert src_res.status_code == 200
-        assert len(src_res.json()["connectors"]) == 16
+        assert len(src_res.json()["connectors"]) == 17
 
         sk_res = client.get("/api/v1/skills/demand")
         assert sk_res.status_code == 200
@@ -186,7 +186,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         adm_res = client.get("/api/v1/admin/overview")
         assert adm_res.status_code == 200
-        assert adm_res.json()["connectors_total"] == 16
+        assert adm_res.json()["connectors_total"] == 17
 
         cov_res = client.get("/api/v1/sources/coverage")
         assert cov_res.status_code == 200

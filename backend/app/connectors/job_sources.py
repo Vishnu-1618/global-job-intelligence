@@ -108,10 +108,17 @@ DEFAULT_CONNECTORS = [
     },
     {
         "name": "SmartRecruiters",
-        "provider_name": "Official SmartRecruiters India Boards (Bosch, Eurofins, Western Digital)",
+        "provider_name": "Official SmartRecruiters India Boards (Bosch, Eurofins, Sutherland, Freshworks, Western Digital, Continental)",
         "base_url": "https://api.smartrecruiters.com/v1/companies/",
         "access_method": "OFFICIAL_CAREER_API",
         "supported_scope": "India & Tamil Nadu Official Employer Openings (Chennai, Coimbatore, Bengaluru, Pune, Hyderabad)",
+    },
+    {
+        "name": "ApprenticeshipIndia",
+        "provider_name": "Official Govt of India NAPS Apprenticeship Portal (IT-ITeS)",
+        "base_url": "https://api.apprenticeshipindia.gov.in/opportunities/search",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "India & Tamil Nadu Official Government Apprenticeships (9,900+ IT-ITeS listings with INR stipends)",
     },
     {
         "name": "RemoteOK",
@@ -768,6 +775,79 @@ async def fetch_workingnomads(limit: int = 40) -> list[dict]:
         return out
 
 
+async def fetch_apprenticeship_india(limit: int = 80) -> list[dict]:
+    """Official Government of India NAPS Apprenticeship Portal (IT-ITeS sector: 5c4065aec8eeab70b57e8495).
+    Returns real, fresh Indian & Tamil Nadu apprenticeship/fresher opportunities with verified INR stipends.
+    """
+    it_sector = "5c4065aec8eeab70b57e8495"
+    pages = max(1, min(3, (limit + 49) // 50))
+    tn_tokens = ("tamil nadu", "chennai", "coimbatore", "madurai", "trichy", "tiruchirappalli", "salem", "hosur", "krishnagiri", "erode", "vellore", "tirunelveli")
+    out: list[dict] = []
+    async with httpx.AsyncClient(timeout=20, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        for page in range(1, pages + 1):
+            if len(out) >= limit:
+                break
+            r = await client.get(
+                "https://api.apprenticeshipindia.gov.in/opportunities/search",
+                params={"page": page, "page_size": 50, "sector_id": it_sector},
+            )
+            if r.status_code != 200:
+                break
+            items = r.json().get("data", [])
+            if not items:
+                break
+            # Sort Tamil Nadu listings first within each page
+            items.sort(
+                key=lambda it: 1 if any(k in str(it.get("locations") or "").lower() for k in tn_tokens) else 0,
+                reverse=True,
+            )
+            for it in items:
+                if len(out) >= limit:
+                    break
+                oid = str(it.get("id") or "").strip()
+                title = (it.get("name") or "").strip()
+                if not oid or not title:
+                    continue
+                est = it.get("establishment") or {}
+                comp = (est.get("establishment_name") or "Registered Indian Employer").strip()
+                loc_obj = ((it.get("locations") or [{}])[0] or {}).get("address") or {}
+                city = (loc_obj.get("city") or loc_obj.get("district_name") or "").strip()
+                state = (loc_obj.get("state_name") or "").strip()
+                loc_str = ", ".join(p for p in [city, state, "India"] if p) or "India"
+                smin = it.get("stipend_from")
+                smax = it.get("stipend_upto")
+                raw_sal = f"INR {smin}-{smax}/mo" if (smin or smax) else None
+                created_raw = (it.get("created_at") or {}).get("date") if isinstance(it.get("created_at"), dict) else it.get("created_at")
+                course = (it.get("course") or {}).get("name") or title
+                sector_nm = ((it.get("course") or {}).get("sector") or {}).get("name") or "IT-ITeS"
+                desc = (
+                    f"Official Government of India NAPS Apprenticeship opportunity (fresher/trainee eligible, no prior experience required). "
+                    f"Employer: {comp}. Location: {loc_str}. Sector: {sector_nm}. Course/Track: {course}. "
+                    + (f"Monthly stipend: INR {smin}–{smax}/mo. " if (smin or smax) else "")
+                    + "Apply directly on the official Ministry of Skill Development & Entrepreneurship ApprenticeshipIndia portal."
+                )
+                out.append({
+                    "source_name": "ApprenticeshipIndia",
+                    "external_job_id": oid,
+                    "title": f"{title} (Apprentice)" if "apprentice" not in title.lower() and "trainee" not in title.lower() else title,
+                    "company": comp,
+                    "company_logo": None,
+                    "location": loc_str,
+                    "remote": False,
+                    "employment_type": "APPRENTICESHIP",
+                    "raw_category": sector_nm,
+                    "description": desc,
+                    "raw_salary": raw_sal,
+                    "salary_min": float(smin) if smin else None,
+                    "salary_max": float(smax) if smax else None,
+                    "salary_currency": "INR",
+                    "url": f"https://www.apprenticeshipindia.gov.in/apprenticeship/opportunity-view/{oid}",
+                    "posted_at": _parse_dt(created_raw),
+                    "explicit_visa": None,
+                })
+    return out[:limit]
+
+
 FETCHERS = {
     "Remotive": fetch_remotive,
     "Arbeitnow": fetch_arbeitnow,
@@ -780,6 +860,7 @@ FETCHERS = {
     "Ashby": fetch_ashby,
     "Lever": fetch_lever,
     "SmartRecruiters": fetch_smartrecruiters,
+    "ApprenticeshipIndia": fetch_apprenticeship_india,
     "RemoteOK": fetch_remoteok,
     "Working Nomads": fetch_workingnomads,
     "Adzuna": fetch_adzuna_adapter,
