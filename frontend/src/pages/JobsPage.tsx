@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Globe2, RefreshCw, Search, Sparkles } from 'lucide-react';
 import { GLOBAL_COUNTRIES, STANDARD_CATEGORIES } from '../components/GlobalConstants';
 import JobCard from '../components/JobCard';
@@ -6,6 +7,7 @@ import { fetchJobs, getLocalSavedIds, loadLivePublicJobs, toggleLocalSavedJob } 
 import type { Job } from '../types';
 
 export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = false }: { title?: string; showNlHint?: boolean }) {
+  const [searchParams] = useSearchParams();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [totalJobs, setTotalJobs] = useState(0);
   const [page, setPage] = useState(1);
@@ -13,16 +15,18 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   const [loading, setLoading] = useState(true);
   const [savedIds, setSavedIds] = useState<string[]>(getLocalSavedIds());
 
-  const [q, setQ] = useState('');
-  const [country, setCountry] = useState('');
-  const [category, setCategory] = useState('');
-  const [workMode, setWorkMode] = useState('');
-  const [expLevel, setExpLevel] = useState('');
-  const [fresherOnly, setFresherOnly] = useState(false);
-  const [salaryOnly, setSalaryOnly] = useState(false);
-  const [visaOnly, setVisaOnly] = useState(false);
-  const [maxAgeDays, setMaxAgeDays] = useState(15);
-  const [sort, setSort] = useState('fresher_first');
+  const [q, setQ] = useState(searchParams.get('q') || '');
+  const [country, setCountry] = useState(searchParams.get('country') || '');
+  const [city, setCity] = useState(searchParams.get('city') || '');
+  const [category, setCategory] = useState(searchParams.get('category') || '');
+  const [workMode, setWorkMode] = useState(searchParams.get('work_arrangement') || '');
+  const [expLevel, setExpLevel] = useState(searchParams.get('experience_level') || '');
+  const [verification, setVerification] = useState(searchParams.get('verification_status') || '');
+  const [fresherOnly, setFresherOnly] = useState(searchParams.get('fresher_only') === 'true');
+  const [salaryOnly, setSalaryOnly] = useState(searchParams.get('salary_disclosed') === 'true');
+  const [visaOnly, setVisaOnly] = useState(searchParams.get('visa_only') === 'true');
+  const [maxAgeDays, setMaxAgeDays] = useState(Number(searchParams.get('max_age_days')) || 15);
+  const [sort, setSort] = useState(searchParams.get('sort') || 'fresher_first');
 
   const runSearch = async (targetPage = page) => {
     setLoading(true);
@@ -30,9 +34,11 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
       const res = await fetchJobs({
         q,
         country,
+        city,
         category,
         work_arrangement: workMode,
         experience_level: expLevel,
+        verification_status: verification,
         fresher_only: fresherOnly,
         salary_disclosed: salaryOnly,
         visa_only: visaOnly,
@@ -51,7 +57,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   useEffect(() => {
     setPage(1);
     runSearch(1);
-  }, [country, workMode, expLevel, fresherOnly, salaryOnly, visaOnly, maxAgeDays, sort, category]);
+  }, [country, city, workMode, expLevel, verification, fresherOnly, salaryOnly, visaOnly, maxAgeDays, sort, category]);
 
   useEffect(() => {
     runSearch(page);
@@ -71,9 +77,11 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   const clearFilters = () => {
     setQ('');
     setCountry('');
+    setCity('');
     setCategory('');
     setWorkMode('');
     setExpLevel('');
+    setVerification('');
     setFresherOnly(false);
     setSalaryOnly(false);
     setVisaOnly(false);

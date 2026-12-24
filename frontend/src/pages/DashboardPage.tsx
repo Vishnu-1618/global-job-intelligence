@@ -64,14 +64,14 @@ export default function DashboardPage() {
   const t = data?.totals;
 
   const stats = [
-    { label: 'Active Global Jobs', value: t?.active_jobs ?? 0, icon: Briefcase, color: 'from-blue-600 to-cyan-500' },
-    { label: 'Fresher-Friendly Jobs', value: t?.fresher_jobs ?? 0, icon: ShieldCheck, color: 'from-emerald-600 to-teal-500' },
-    { label: 'India-Based Jobs', value: t?.india_jobs ?? 0, icon: Globe2, color: 'from-orange-500 to-amber-500' },
-    { label: 'Internships', value: t?.internships ?? 0, icon: Briefcase, color: 'from-violet-600 to-purple-500' },
-    { label: 'Recent (Last 15 Days)', value: t?.recent_15d_jobs ?? 0, icon: Globe2, color: 'from-cyan-600 to-teal-500' },
-    { label: 'Companies Tracked', value: t?.total_companies ?? 0, icon: Building2, color: 'from-indigo-600 to-violet-500' },
-    { label: 'Published Salaries', value: t?.jobs_with_salary ?? 0, icon: ShieldCheck, color: 'from-sky-600 to-blue-500' },
-    { label: 'Visa Sponsorship Stated', value: t?.visa_sponsored_jobs ?? 0, icon: Plane, color: 'from-blue-500 to-indigo-500' },
+    { label: 'Active Global Jobs', value: t?.active_jobs ?? 0, to: '/jobs?max_age_days=365', icon: Briefcase, color: 'from-blue-600 to-cyan-500' },
+    { label: 'Fresher-Friendly Jobs', value: t?.fresher_jobs ?? 0, to: '/jobs?fresher_only=true&max_age_days=365', icon: ShieldCheck, color: 'from-emerald-600 to-teal-500' },
+    { label: 'India-Based Jobs', value: t?.india_jobs ?? 0, to: '/jobs?country=India&max_age_days=365', icon: Globe2, color: 'from-orange-500 to-amber-500' },
+    { label: 'Tamil Nadu Jobs', value: t?.tamil_nadu_jobs ?? 0, to: '/jobs?country=India&city=Tamil+Nadu&max_age_days=365', icon: Globe2, color: 'from-rose-500 to-orange-500' },
+    { label: 'Internships', value: t?.internships ?? 0, to: '/jobs?experience_level=INTERNSHIP&max_age_days=365', icon: Briefcase, color: 'from-violet-600 to-purple-500' },
+    { label: 'Verified Official', value: t?.verified_jobs ?? 0, to: '/jobs?verification_status=VERIFIED&max_age_days=365', icon: ShieldCheck, color: 'from-cyan-600 to-blue-600' },
+    { label: 'Recent (Last 15 Days)', value: t?.recent_15d_jobs ?? 0, to: '/jobs?max_age_days=15', icon: Building2, color: 'from-indigo-600 to-violet-500' },
+    { label: 'Published Salaries', value: t?.jobs_with_salary ?? 0, to: '/jobs?salary_disclosed=true&max_age_days=365', icon: Plane, color: 'from-sky-600 to-blue-500' },
   ];
 
   return (
@@ -107,10 +107,14 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* KPI Grid */}
+      {/* Clickable KPI Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {stats.map(({ label, value, icon: Icon, color }) => (
-          <div key={label} className="glass-card rounded-2xl p-4 flex items-center gap-3.5">
+        {stats.map(({ label, value, to, icon: Icon, color }) => (
+          <Link
+            key={label}
+            to={to}
+            className="glass-card rounded-2xl p-4 flex items-center gap-3.5 hover:shadow-md hover:border-blue-300 transition-all"
+          >
             <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${color} text-white flex items-center justify-center shrink-0`}>
               <Icon className="w-5 h-5" />
             </div>
@@ -118,7 +122,7 @@ export default function DashboardPage() {
               <div className="text-2xl font-bold text-slate-900">{value}</div>
               <div className="text-xs text-slate-500 font-medium">{label}</div>
             </div>
-          </div>
+          </Link>
         ))}
       </div>
 
@@ -187,6 +191,21 @@ export default function DashboardPage() {
                 </div>
               );
             })}
+          </div>
+        </div>
+
+        <div className="glass-card rounded-2xl p-5">
+          <h2 className="font-semibold text-slate-900 mb-4">Jobs by Experience Level</h2>
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data?.by_experience || []} margin={{ left: -12, right: 8 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+                <Tooltip />
+                <Bar dataKey="count" radius={[8, 8, 0, 0]} fill="#7c3aed" />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
 

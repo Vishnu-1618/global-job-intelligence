@@ -106,6 +106,31 @@ DEFAULT_CONNECTORS = [
         "supported_scope": "Software, Data & New-Grad Openings (Global)",
     },
     {
+        "name": "SmartRecruiters",
+        "provider_name": "Official SmartRecruiters India Boards (Bosch, Eurofins, Western Digital)",
+        "base_url": "https://api.smartrecruiters.com/v1/companies/",
+        "access_method": "OFFICIAL_CAREER_API",
+        "supported_scope": "India & Tamil Nadu Official Employer Openings (Chennai, Coimbatore, Bengaluru, Pune, Hyderabad)",
+    },
+    {
+        "name": "Adzuna",
+        "provider_name": "Adzuna Official Jobs API (requires ADZUNA_APP_ID / ADZUNA_APP_KEY)",
+        "base_url": "https://api.adzuna.com/v1/api/jobs/",
+        "access_method": "AUTHORIZED_API",
+        "supported_scope": "India, US, UK, Canada, Australia, Germany, Singapore (ready adapter)",
+        "default_status": "AUTH_REQUIRED",
+        "default_enabled": False,
+    },
+    {
+        "name": "JSearch",
+        "provider_name": "JSearch / RapidAPI Aggregator (requires RAPIDAPI_KEY)",
+        "base_url": "https://jsearch.p.rapidapi.com/search",
+        "access_method": "AUTHORIZED_API",
+        "supported_scope": "LinkedIn/Indeed/Glassdoor authorized feed (ready adapter)",
+        "default_status": "AUTH_REQUIRED",
+        "default_enabled": False,
+    },
+    {
         "name": "The Muse",
         "provider_name": "The Muse Public API",
         "base_url": "https://www.themuse.com/api/public/jobs",
@@ -135,7 +160,12 @@ def ensure_connectors_seeded(db: Session) -> None:
     for meta in DEFAULT_CONNECTORS:
         existing = db.query(ConnectorRegistry).filter_by(name=meta["name"]).first()
         if not existing:
-            db.add(ConnectorRegistry(**meta, status="ACTIVE", enabled=True))
+            clean = {k: v for k, v in meta.items() if k not in {"default_status", "default_enabled"}}
+            db.add(ConnectorRegistry(
+                **clean,
+                status=meta.get("default_status", "ACTIVE"),
+                enabled=meta.get("default_enabled", True),
+            ))
     db.commit()
 
 
@@ -510,6 +540,106 @@ async def fetch_lever(limit: int = 35) -> list[dict]:
     return out[:limit]
 
 
+async def fetch_smartrecruiters(limit: int = 50) -> list[dict]:
+    """Official public SmartRecruiters India API (BoschGroup, Eurofins, WesternDigital).
+    Prioritizes Tamil Nadu (Chennai, Coimbatore, Madurai) + Fresher/Intern/Graduate roles first.
+    """
+    boards = [
+        ("BoschGroup", "Bosch"),
+        ("Eurofins", "Eurofins"),
+        ("WesternDigital", "Western Digital"),
+    ]
+    tn_tokens = ("chennai", "coimbatore", "madurai", "tamil nadu", "trichy", "salem")
+    fresher_tokens = ("intern", "trainee", "graduate", "fresher", "junior", "entry", "associate", "0-1", "campus")
+    out: list[dict] = []
+    per_board = max(10, limit // 2)
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        for slug, comp_name in boards:
+            if len(out) >= limit:
+                break
+            try:
+                r = await client.get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=in&limit=40")
+                if r.status_code != 200:
+                    continue
+                jobs = r.json().get("content", [])
+                # Sort Tamil Nadu + Fresher roles first
+                jobs.sort(
+                    key=lambda j: (
+                        1 if any(k in str((j.get("location") or {}).get("city", "")).lower() for k in tn_tokens) else 0,
+                        1 if any(k in str(j.get("name", "")).lower() for k in fresher_tokens) else 0,
+                    ),
+                    reverse=True,
+                )
+                for it in jobs[:per_board]:
+                    if len(out) >= limit:
+                        break
+                    loc = it.get("location") or {}
+                    city = loc.get("city") or ""
+                    region = loc.get("region") or ""
+                    loc_name = ", ".join(p for p in [city, region, "India"] if p) or "India"
+                    jid = str(it.get("id") or "")
+                    ref = it.get("ref") or ""
+                    public_url = f"https://jobs.smartrecruiters.com/{slug}/{jid}" if jid else ref
+                    exp_label = (it.get("experienceLevel") or {}).get("label") or ""
+                    emp_type = ((it.get("typeOfEmployment") or {}).get("label") or "FULL_TIME").upper().replace(" ", "_").replace("-", "_")
+                    dept = (it.get("department") or {}).get("label") or ""
+                    out.append({
+                        "source_name": "SmartRecruiters",
+                        "external_job_id": f"{slug}:{jid}",
+                        "title": it.get("name") or "Untitled Role",
+                        "company": comp_name,
+                        "company_logo": None,
+                        "location": loc_name,
+                        "remote": bool(loc.get("remote")),
+                        "employment_type": emp_type,
+                        "raw_category": dept,
+                        "description": f"Official {comp_name} India career opening in {loc_name}. Experience level: {exp_label or 'See official posting'}. Apply directly on {comp_name}'s official SmartRecruiters career portal.",
+                        "raw_salary": None,
+                        "url": public_url,
+                        "posted_at": _parse_dt(it.get("releasedDate")),
+                        "explicit_visa": None,
+                    })
+            except Exception:
+                continue
+    return out[:limit]
+
+
+async def fetch_adzuna_adapter(limit: int = 25) -> list[dict]:
+    """Ready-to-activate Adzuna official API adapter (requires ADZUNA_APP_ID & ADZUNA_APP_KEY)."""
+    from app.core.config import get_settings
+    s = get_settings()
+    if not s.ADZUNA_APP_ID or not s.ADZUNA_APP_KEY:
+        return []
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.get(
+            f"https://api.adzuna.com/v1/api/jobs/in/search/1",
+            params={"app_id": s.ADZUNA_APP_ID, "app_key": s.ADZUNA_APP_KEY, "results_per_page": min(limit, 50)},
+        )
+        r.raise_for_status()
+        out = []
+        for it in r.json().get("results", [])[:limit]:
+            loc_name = (it.get("location") or {}).get("display_name") or "India"
+            smin, smax = it.get("salary_min"), it.get("salary_max")
+            out.append({
+                "source_name": "Adzuna",
+                "external_job_id": str(it.get("id")),
+                "title": it.get("title") or "Untitled Role",
+                "company": (it.get("company") or {}).get("display_name") or "Unknown",
+                "location": loc_name,
+                "remote": "remote" in loc_name.lower(),
+                "employment_type": (it.get("contract_time") or "FULL_TIME").upper(),
+                "raw_category": (it.get("category") or {}).get("label") or "",
+                "description": it.get("description") or "",
+                "raw_salary": f"INR {smin}-{smax}/yr" if (smin or smax) else None,
+                "salary_min": float(smin) if smin else None,
+                "salary_max": float(smax) if smax else None,
+                "salary_currency": "INR",
+                "url": it.get("redirect_url") or "",
+                "posted_at": _parse_dt(it.get("created")),
+            })
+        return out
+
+
 FETCHERS = {
     "Remotive": fetch_remotive,
     "Arbeitnow": fetch_arbeitnow,
@@ -521,6 +651,8 @@ FETCHERS = {
     "Greenhouse India": fetch_greenhouse_india,
     "Ashby": fetch_ashby,
     "Lever": fetch_lever,
+    "SmartRecruiters": fetch_smartrecruiters,
+    "Adzuna": fetch_adzuna_adapter,
     "The Muse": fetch_themuse,
 }
 

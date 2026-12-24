@@ -150,9 +150,16 @@ def test_api_resume_independent_discovery_and_auth():
         assert dash_res.status_code == 200
         assert "totals" in dash_res.json()
 
+        parsed = parse_nl_search_query("Python fresher jobs in Chennai posted within 7 days with salary")
+        assert parsed["country"] == "India"
+        assert parsed["city"] == "Chennai"
+        assert parsed["fresher_only"] is True
+        assert parsed["max_age_days"] == 7
+        assert parsed["salary_disclosed"] is True
+
         src_res = client.get("/api/v1/sources")
         assert src_res.status_code == 200
-        assert len(src_res.json()["connectors"]) == 11
+        assert len(src_res.json()["connectors"]) == 14
 
         nl_res = client.get("/api/v1/search/parse?query=remote+react+jobs+in+Canada")
         assert nl_res.status_code == 200
@@ -160,7 +167,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         adm_res = client.get("/api/v1/admin/overview")
         assert adm_res.status_code == 200
-        assert adm_res.json()["connectors_total"] == 11
+        assert adm_res.json()["connectors_total"] == 14
 
         exp_res = client.post("/api/v1/jobs/expire-stale")
         assert exp_res.status_code == 200

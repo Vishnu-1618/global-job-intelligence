@@ -522,7 +522,7 @@ def evaluate_verification(title: str, description: str, company_name: str, sourc
         status = "SUSPICIOUS"
         confidence = "MEDIUM"
         explanation = "Flagged SUSPICIOUS due to risk indicators found in listing content. Review carefully before applying."
-    elif https_ok and company_name and source_name in {"Greenhouse", "Greenhouse India", "Ashby", "Lever", "Stripe Careers", "GitLab Careers"}:
+    elif https_ok and company_name and source_name in {"Greenhouse", "Greenhouse India", "Ashby", "Lever", "SmartRecruiters", "Stripe Careers", "GitLab Careers"}:
         status = "VERIFIED"
         confidence = "HIGH"
         explanation = (
@@ -581,31 +581,60 @@ def parse_nl_search_query(query: str) -> dict:
     if any(k in low for k in ["visa", "sponsor", "sponsorship"]):
         filters["visa_only"] = True
 
-    if any(k in low for k in ["fresher", "intern", "entry level", "entry-level", "junior"]):
-        filters["experience_level"] = "ENTRY"
-    elif "senior" in low:
-        filters["experience_level"] = "SENIOR"
+    if any(k in low for k in ["salary disclosed", "with salary", "stipend", "paid"]):
+        filters["salary_disclosed"] = True
 
-    for needle, country in COUNTRY_HINTS:
-        if needle not in {"global", "worldwide", "anywhere", "remote"} and re.search(rf"\b{re.escape(needle)}\b", low):
-            filters["country"] = country
+    if any(k in low for k in ["intern", "internship", "stipend"]):
+        filters["experience_level"] = "INTERNSHIP"
+        filters["fresher_only"] = True
+    elif any(k in low for k in ["graduate", "trainee", "new grad", "campus"]):
+        filters["experience_level"] = "GRADUATE_TRAINEE"
+        filters["fresher_only"] = True
+    elif any(k in low for k in ["fresher", "no experience", "entry level", "entry-level", "junior"]):
+        filters["fresher_only"] = True
+    elif "senior" in low:
+        filters["experience_level"] = "3_5_YEARS"
+
+    # City-level detection (prioritize Tamil Nadu & major Indian hubs)
+    for city_kw, city_label in [
+        ("chennai", "Chennai"), ("coimbatore", "Coimbatore"), ("madurai", "Madurai"),
+        ("bengaluru", "Bengaluru"), ("bangalore", "Bengaluru"), ("hyderabad", "Hyderabad"),
+        ("mumbai", "Mumbai"), ("pune", "Pune"), ("delhi", "Delhi"), ("noida", "Noida"),
+        ("gurugram", "Gurugram"), ("gurgaon", "Gurugram"), ("kochi", "Kochi"), ("tamil nadu", "Tamil Nadu"),
+    ]:
+        if re.search(rf"\b{re.escape(city_kw)}\b", low):
+            filters["country"] = "India"
+            filters["city"] = city_label
             break
 
-    m_days = re.search(r"last\s+(\d{1,2})\s+days?", low)
+    if "country" not in filters:
+        for needle, country in COUNTRY_HINTS:
+            if needle not in {"global", "worldwide", "anywhere", "remote"} and re.search(rf"\b{re.escape(needle)}\b", low):
+                filters["country"] = country
+                break
+
+    m_days = re.search(r"(?:last|within)\s+(\d{1,2})\s+days?", low)
     if m_days:
         filters["max_age_days"] = max(1, min(90, int(m_days.group(1))))
+    elif "24 hours" in low or "today" in low:
+        filters["max_age_days"] = 1
 
     m_sal = re.search(r"\$?(\d{2,3})\s*k", low)
     if m_sal:
         filters["min_salary_usd"] = int(m_sal.group(1)) * 1000
 
     stop = {
-        "find", "show", "me", "jobs", "job", "for", "in", "with", "that", "and", "or",
-        "the", "a", "an", "remote", "hybrid", "onsite", "visa", "sponsorship", "sponsor",
-        "last", "days", "day", "salary", "above", "over", "under", "roles", "role",
-        "opportunities", "openings", "entry", "level", "senior", "junior",
+        "find", "show", "me", "jobs", "job", "for", "in", "with", "that", "and", "or", "posted",
+        "within", "the", "a", "an", "remote", "hybrid", "onsite", "visa", "sponsorship", "sponsor",
+        "last", "days", "day", "hours", "today", "salary", "disclosed", "above", "over", "under",
+        "roles", "role", "opportunities", "openings", "entry", "level", "senior", "junior",
+        "fresher", "freshers", "no", "experience", "requiring", "intern", "interns", "internship",
+        "internships", "graduate", "graduates", "trainee", "stipend", "paid", "tamil", "nadu",
+        "chennai", "coimbatore", "madurai", "bengaluru", "bangalore", "hyderabad", "mumbai",
+        "pune", "delhi", "noida", "gurugram", "gurgaon", "kochi",
     }
-    tokens = [t for t in re.findall(r"[a-z0-9\+\.#]+", low) if t not in stop and not t.isdigit() and t != filters.get("country", "").lower()]
+    country_lower = (filters.get("country") or "").lower()
+    tokens = [t for t in re.findall(r"[a-z0-9\+\.#]+", low) if t not in stop and not t.isdigit() and t != country_lower]
     if tokens:
         filters["q"] = " ".join(tokens[:6])
     return filters

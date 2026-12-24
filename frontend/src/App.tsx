@@ -3,6 +3,7 @@ import Layout from './components/Layout';
 import AssistantPage from './pages/AssistantPage';
 import CompaniesPage from './pages/CompaniesPage';
 import DashboardPage from './pages/DashboardPage';
+import GlobalSearchPage from './pages/GlobalSearchPage';
 import JobDetailPage from './pages/JobDetailPage';
 import JobsPage from './pages/JobsPage';
 import { NotificationsPage, SettingsPage } from './pages/NotificationsAndSettingsPages';
@@ -16,7 +17,7 @@ export default function App() {
         <Route element={<Layout />}>
           <Route index element={<DashboardPage />} />
           <Route path="/jobs" element={<JobsPage title="Discover Global Jobs" />} />
-          <Route path="/search" element={<JobsPage title="Global Search" showNlHint />} />
+          <Route path="/search" element={<GlobalSearchPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
           <Route path="/companies" element={<CompaniesPage />} />
           <Route path="/saved" element={<SavedJobsPage />} />

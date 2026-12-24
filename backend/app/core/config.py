@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "./uploads"
     MAX_UPLOAD_MB: int = 5
 
+    # Optional authorized commercial job-board API keys
+    ADZUNA_APP_ID: str = ""
+    ADZUNA_APP_KEY: str = ""
+    RAPIDAPI_KEY: str = ""
+
     @property
     def normalized_database_url(self) -> str:
         url = (self.DATABASE_URL or "").strip()

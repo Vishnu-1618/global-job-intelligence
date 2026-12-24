@@ -383,6 +383,7 @@ def update_preferences(body: PreferenceIn, user: User = Depends(get_current_user
 def list_jobs(
     q: Optional[str] = None,
     country: Optional[str] = None,
+    city: Optional[str] = None,
     category: Optional[str] = None,
     work_arrangement: Optional[str] = None,
     employment_type: Optional[str] = None,
@@ -393,7 +394,8 @@ def list_jobs(
     relocation_only: bool = False,
     fresher_only: bool = False,
     salary_disclosed: bool = False,
-    max_age_days: int = Query(default=30, ge=1, le=365),
+    posting_date_unavailable: bool = False,
+    max_age_days: int = Query(default=15, ge=1, le=365),
     min_salary_usd: Optional[float] = None,
     sort: str = Query(default="fresher_first"),
     page: int = Query(default=1, ge=1),
@@ -432,6 +434,18 @@ def list_jobs(
             ))
         else:
             query = query.filter(or_(Job.country.ilike(norm_country), Job.normalized_location.ilike(f"%{norm_country}%")))
+    if city:
+        if city.strip().lower() == "tamil nadu":
+            query = query.filter(or_(
+                Job.normalized_location.ilike("%Chennai%"),
+                Job.normalized_location.ilike("%Coimbatore%"),
+                Job.normalized_location.ilike("%Madurai%"),
+                Job.normalized_location.ilike("%Tamil Nadu%"),
+                Job.normalized_location.ilike("%Trichy%"),
+                Job.normalized_location.ilike("%Salem%"),
+            ))
+        else:
+            query = query.filter(Job.normalized_location.ilike(f"%{city.strip()}%"))
     if category:
         query = query.filter(Job.job_category.ilike(f"%{category.strip()}%"))
     if work_arrangement:
@@ -452,9 +466,12 @@ def list_jobs(
         query = query.filter(Job.visa_sponsorship_status == "EXPLICITLY_MENTIONED")
     if relocation_only:
         query = query.filter(Job.relocation_status == "EXPLICITLY_MENTIONED")
-    if max_age_days < 365:
+    if posting_date_unavailable:
+        query = query.filter(Job.posting_date.is_(None))
+    elif max_age_days < 365:
         cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
-        query = query.filter(or_(Job.posting_date >= cutoff, Job.posting_date.is_(None)))
+        # Strict freshness filter: never silently include unknown posting dates in recent counts
+        query = query.filter(Job.posting_date >= cutoff)
     if min_salary_usd is not None:
         query = query.join(SalaryRecord, SalaryRecord.job_id == Job.id).filter(
             or_(SalaryRecord.normalized_annual_usd_max >= min_salary_usd, SalaryRecord.normalized_annual_usd_min >= min_salary_usd)
@@ -872,10 +889,27 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
     fresher_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_LEVELS | {"INTERN_OR_ENTRY", "ENTRY"}))).scalar() or 0
     internships = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.experience_level == "INTERNSHIP").scalar() or 0
     india_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.country == "India").scalar() or 0
+    tamil_nadu_jobs = db.query(func.count(Job.id)).filter(
+        Job.availability_status == "ACTIVE",
+        or_(
+            Job.normalized_location.ilike("%Chennai%"),
+            Job.normalized_location.ilike("%Coimbatore%"),
+            Job.normalized_location.ilike("%Madurai%"),
+            Job.normalized_location.ilike("%Tamil Nadu%"),
+            Job.normalized_location.ilike("%Trichy%"),
+            Job.normalized_location.ilike("%Salem%"),
+        ),
+    ).scalar() or 0
+    posting_date_unknown = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.posting_date.is_(None)).scalar() or 0
+    verified_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.verification_status == "VERIFIED").scalar() or 0
     remote_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.work_arrangement == "REMOTE").scalar() or 0
     by_experience = [
         {"name": EXPERIENCE_LABELS.get(lvl, lvl), "count": cnt}
-        for lvl, cnt in db.query(Job.experience_level, func.count(Job.id)).group_by(Job.experience_level).order_by(func.count(Job.id).desc()).all()
+        for lvl, cnt in db.query(Job.experience_level, func.count(Job.id)).filter(Job.availability_status == "ACTIVE").group_by(Job.experience_level).order_by(func.count(Job.id).desc()).all()
+    ]
+    by_employment_type = [
+        {"name": (et or "FULL_TIME").replace("_", " ").title(), "count": cnt}
+        for et, cnt in db.query(Job.employment_type, func.count(Job.id)).filter(Job.availability_status == "ACTIVE").group_by(Job.employment_type).order_by(func.count(Job.id).desc()).limit(6).all()
     ]
     total_companies = db.query(func.count(Company.id)).scalar() or 0
     total_sources = db.query(func.count(JobSourceRecord.id)).scalar() or 0
@@ -916,6 +950,9 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
             "fresher_jobs": fresher_jobs,
             "internships": internships,
             "india_jobs": india_jobs,
+            "tamil_nadu_jobs": tamil_nadu_jobs,
+            "posting_date_unknown": posting_date_unknown,
+            "verified_jobs": verified_jobs,
             "remote_jobs": remote_jobs,
             "total_companies": total_companies,
             "total_source_records": total_sources,
@@ -928,6 +965,7 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
         "by_source": by_source,
         "by_verification": by_verification,
         "by_experience": by_experience,
+        "by_employment_type": by_employment_type,
     }
 
 

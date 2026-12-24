@@ -139,6 +139,9 @@ export interface DashboardAnalytics {
     fresher_jobs?: number;
     internships?: number;
     india_jobs?: number;
+    tamil_nadu_jobs?: number;
+    posting_date_unknown?: number;
+    verified_jobs?: number;
     remote_jobs?: number;
     total_companies: number;
     total_source_records: number;
@@ -156,6 +159,7 @@ export interface DashboardAnalytics {
   by_source: { name: string; count: number }[];
   by_verification: { name: string; count: number }[];
   by_experience?: { name: string; count: number }[];
+  by_employment_type?: { name: string; count: number }[];
 }
 
 export interface SourceConnector {

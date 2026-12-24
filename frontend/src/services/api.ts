@@ -414,17 +414,58 @@ function attachCompatibility(jobs: Job[], skills: string[]): Job[] {
 export interface JobFilters {
   q?: string;
   country?: string;
+  city?: string;
   category?: string;
   work_arrangement?: string;
   experience_level?: string;
   source?: string;
+  verification_status?: string;
   visa_only?: boolean;
   fresher_only?: boolean;
   salary_disclosed?: boolean;
+  posting_date_unavailable?: boolean;
   max_age_days?: number;
   sort?: string;
   page?: number;
   page_size?: number;
+}
+
+export async function parseNlQuery(query: string): Promise<Record<string, unknown>> {
+  if (API_BASE) {
+    try {
+      const res = await backendFetch<{ filters: Record<string, unknown> }>(`/search/parse?query=${encodeURIComponent(query)}`);
+      return res.filters || {};
+    } catch {
+      // fall through
+    }
+  }
+  return { q: query };
+}
+
+export interface SavedSearchRecord {
+  id: string;
+  name: string;
+  filters: JobFilters;
+  created_at: string;
+}
+const SAVED_SEARCH_KEY = 'gji_saved_searches';
+export function getLocalSavedSearches(): SavedSearchRecord[] {
+  try {
+    return JSON.parse(localStorage.getItem(SAVED_SEARCH_KEY) || '[]');
+  } catch {
+    return [];
+  }
+}
+export function addLocalSavedSearch(name: string, filters: JobFilters): SavedSearchRecord[] {
+  const list = getLocalSavedSearches();
+  const next = [{ id: `ss-${Date.now()}`, name, filters, created_at: new Date().toISOString() }, ...list].slice(0, 15);
+  localStorage.setItem(SAVED_SEARCH_KEY, JSON.stringify(next));
+  return next;
+}
+export function deleteLocalSavedSearch(id: string): SavedSearchRecord[] {
+  const next = getLocalSavedSearches().filter((s) => s.id !== id);
+  localStorage.setItem(SAVED_SEARCH_KEY, JSON.stringify(next));
+  return next;
 }
 
 export async function fetchJobs(filters: JobFilters = {}): Promise<{ items: Job[]; total: number; mode: DataMode }> {
