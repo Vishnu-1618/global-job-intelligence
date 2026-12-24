@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Building2, Heart, Search } from 'lucide-react';
 import {
   fetchCompanies,
@@ -58,17 +59,17 @@ export default function CompaniesPage() {
           {filtered.map((c) => {
             const isF = followed.includes(c.id);
             return (
-              <div key={c.id} className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-3">
+              <div key={c.id} className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-3 hover:border-blue-300 hover:shadow-md">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                  <Link to={`/companies/${encodeURIComponent(c.id)}`} className="flex items-center gap-3 min-w-0 group flex-1">
                     <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                       <Building2 className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <div className="font-semibold text-slate-900 truncate">{c.name}</div>
+                      <div className="font-semibold text-slate-900 group-hover:text-blue-700 truncate">{c.name}</div>
                       <div className="text-xs text-slate-500 truncate">{c.industry || 'General'}</div>
                     </div>
-                  </div>
+                  </Link>
                   <button
                     onClick={() => toggleFollow(c.id)}
                     className={`p-2 rounded-xl border transition-colors ${
@@ -79,12 +80,12 @@ export default function CompaniesPage() {
                     <Heart className={`w-4 h-4 ${isF ? 'fill-current' : ''}`} />
                   </button>
                 </div>
-                <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
+                <Link to={`/companies/${encodeURIComponent(c.id)}`} className="flex items-center justify-between text-xs pt-2 border-t border-slate-100 hover:text-blue-700">
                   <span className="font-semibold text-blue-700">
-                    {c.active_jobs_count} active job{c.active_jobs_count === 1 ? '' : 's'}
+                    {c.active_jobs_count} active job{c.active_jobs_count === 1 ? '' : 's'} →
                   </span>
-                  <span className="text-slate-500">{c.source_attribution}</span>
-                </div>
+                  <span className="text-slate-500 truncate ml-2">{c.source_attribution}</span>
+                </Link>
               </div>
             );
           })}

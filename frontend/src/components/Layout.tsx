@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import {
   Bell,
@@ -12,7 +12,9 @@ import {
   LayoutDashboard,
   Map,
   Menu,
+  Moon,
   Settings,
+  Sun,
   X,
 } from 'lucide-react';
 import { getDataMode } from '../services/api';
@@ -32,7 +34,13 @@ const NAV_ITEMS = [
 
 export default function Layout() {
   const [open, setOpen] = useState(false);
+  const [dark, setDark] = useState(() => localStorage.getItem('gji_theme') === 'dark');
   const mode = getDataMode();
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+    localStorage.setItem('gji_theme', dark ? 'dark' : 'light');
+  }, [dark]);
 
   return (
     <div className="min-h-screen flex">
@@ -94,14 +102,22 @@ export default function Layout() {
           ))}
         </nav>
 
-        <div className="p-4 border-t border-slate-100">
+        <div className="p-4 border-t border-slate-100 space-y-2.5">
+          <button
+            onClick={() => setDark((d) => !d)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-semibold text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center gap-2 transition-colors"
+            aria-label="Toggle color theme"
+          >
+            {dark ? <Sun className="w-3.5 h-3.5 text-amber-500" /> : <Moon className="w-3.5 h-3.5 text-indigo-500" />}
+            {dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          </button>
           <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 text-xs">
             <div className="flex items-center gap-1.5 font-semibold text-slate-700">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               {mode === 'backend' ? 'FastAPI Backend Live' : 'Live Public Job Feeds'}
             </div>
             <p className="text-slate-500 mt-1 leading-relaxed">
-              Resume-independent discovery active. Real public sources only.
+              Strict fresher-only • Verified public sources.
             </p>
           </div>
         </div>

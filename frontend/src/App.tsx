@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import AssistantPage from './pages/AssistantPage';
 import CompaniesPage from './pages/CompaniesPage';
+import CompanyDetailPage from './pages/CompanyDetailPage';
 import DashboardPage from './pages/DashboardPage';
 import JobDetailPage from './pages/JobDetailPage';
 import JobsPage from './pages/JobsPage';
@@ -21,6 +22,7 @@ export default function App() {
           <Route path="/search" element={<Navigate to="/jobs" replace />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
           <Route path="/companies" element={<CompaniesPage />} />
+          <Route path="/companies/:id" element={<CompanyDetailPage />} />
           <Route path="/saved" element={<SavedJobsPage />} />
           <Route path="/applications" element={<ApplicationsPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
