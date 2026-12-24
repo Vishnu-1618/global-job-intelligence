@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, CheckCircle2, Database } from 'lucide-react';
+import { Bell, CheckCircle2, Clock, Database } from 'lucide-react';
 import {
   fetchSources,
   getNotifications,
@@ -8,25 +8,108 @@ import {
 import type { AppNotification } from '../services/api';
 import type { SourceConnector } from '../types';
 
+const READ_ALERTS_KEY = 'gji_read_job_alert_ids';
+
+export function formatIstTimestamp(iso?: string | null): string {
+  if (!iso) return 'Not available';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return 'Not available';
+  return (
+    dt.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    }) + ' IST'
+  );
+}
+
+export function formatRelativeTime(iso?: string | null, nowMs: number = Date.now()): string {
+  if (!iso) return 'Unknown time';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return 'Unknown time';
+  const diffSec = Math.max(0, Math.floor((nowMs - dt.getTime()) / 1000));
+  if (diffSec < 60) return `${diffSec} second${diffSec === 1 ? '' : 's'} ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} minute${diffMin === 1 ? '' : 's'} ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} hour${diffHr === 1 ? '' : 's'} ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `${diffDays} day${diffDays === 1 ? '' : 's'} ago`;
+}
+
+interface AlertJob {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  salary_display?: string | null;
+  posting_date?: string | null;
+  first_discovered_at?: string | null;
+  last_updated_at?: string | null;
+}
+
 export function NotificationsPage() {
   const [items, setItems] = useState<AppNotification[]>(getNotifications());
   const [filter, setFilter] = useState<'unread' | 'all' | 'read'>('unread');
-  const [newIndiaJobs, setNewIndiaJobs] = useState<{ id: string; title: string; company: string; location: string; salary_display?: string | null }[]>([]);
+  const [newIndiaJobs, setNewIndiaJobs] = useState<AlertJob[]>([]);
+  const [readAlertIds, setReadAlertIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(READ_ALERTS_KEY) || '[]'); } catch { return []; }
+  });
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
     if (!apiBase) return;
-    fetch(`${apiBase}/jobs?country=India&max_age_days=1&page_size=12&sort=recent`)
+    fetch(`${apiBase}/jobs?country=India&max_age_days=1&page_size=20&sort=recent`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d?.items) setNewIndiaJobs(d.items);
+        if (d?.items) {
+          // Deduplicate strictly by job ID and sort by actual discovery timestamp descending
+          const unique = Array.from(new Map((d.items as AlertJob[]).map((j) => [j.id, j])).values());
+          unique.sort((a, b) => {
+            const ta = new Date(a.first_discovered_at || a.posting_date || 0).getTime();
+            const tb = new Date(b.first_discovered_at || b.posting_date || 0).getTime();
+            return tb - ta;
+          });
+          setNewIndiaJobs(unique);
+        }
       })
       .catch(() => null);
   }, []);
 
-  const markAll = () => setItems(markAllNotificationsRead());
-  const filtered = items.filter((n) => (filter === 'all' ? true : filter === 'unread' ? !n.is_read : n.is_read));
-  const unreadCount = items.filter((n) => !n.is_read).length;
+  const markAlertRead = (id: string) => {
+    setReadAlertIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      localStorage.setItem(READ_ALERTS_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const markAll = () => {
+    setItems(markAllNotificationsRead());
+    setReadAlertIds((prev) => {
+      const next = Array.from(new Set([...prev, ...newIndiaJobs.map((j) => j.id)]));
+      localStorage.setItem(READ_ALERTS_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const filteredAlerts = newIndiaJobs.filter((j) => {
+    const isRead = readAlertIds.includes(j.id);
+    return filter === 'all' ? true : filter === 'unread' ? !isRead : isRead;
+  });
+  const filteredActivity = items.filter((n) => (filter === 'all' ? true : filter === 'unread' ? !n.is_read : n.is_read));
+  const unreadCount = items.filter((n) => !n.is_read).length + newIndiaJobs.filter((j) => !readAlertIds.includes(j.id)).length;
 
   return (
     <div className="space-y-5">
@@ -34,7 +117,7 @@ export function NotificationsPage() {
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Notifications & Job Alerts</h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            {unreadCount} unread activity alert(s) • {newIndiaJobs.length} India fresher job(s) discovered in the last 24 hours.
+            {unreadCount} unread item(s) • All timestamps displayed in <strong>Asia/Kolkata (IST)</strong>.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -60,35 +143,59 @@ export function NotificationsPage() {
         </div>
       </div>
 
-      {newIndiaJobs.length > 0 && (
+      {filteredAlerts.length > 0 && (
         <div className="glass-card rounded-2xl p-5 space-y-3 border-emerald-200">
           <h2 className="font-semibold text-slate-900 text-sm">Newly Discovered India Fresher Jobs (Last 24 Hours)</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {newIndiaJobs.map((j) => (
-              <a
-                key={j.id}
-                href={`/jobs/${encodeURIComponent(j.id)}`}
-                className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-300 transition-colors text-xs space-y-0.5"
-              >
-                <div className="font-semibold text-slate-900">{j.title}</div>
-                <div className="text-slate-600">
-                  {j.company} • {j.location}
-                  {j.salary_display ? <span className="text-emerald-700 font-semibold"> • {j.salary_display}</span> : ''}
+          <div className="space-y-2.5">
+            {filteredAlerts.map((j) => {
+              const isRead = readAlertIds.includes(j.id);
+              const primaryTs = j.first_discovered_at || j.posting_date;
+              return (
+                <div
+                  key={j.id}
+                  className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                    isRead ? 'bg-slate-50 border-slate-200' : 'bg-blue-50/40 border-blue-200'
+                  }`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <a
+                      href={`/jobs/${encodeURIComponent(j.id)}`}
+                      className="font-semibold text-slate-900 hover:text-blue-700 text-sm block truncate"
+                    >
+                      {j.title}
+                    </a>
+                    <div className="text-slate-600">
+                      {j.company} • {j.location}
+                      {j.salary_display ? <span className="text-emerald-700 font-semibold"> • {j.salary_display}</span> : ''}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 pt-0.5">
+                      <span className="inline-flex items-center gap-1 font-medium text-blue-700">
+                        <Clock className="w-3 h-3" />
+                        {formatRelativeTime(primaryTs, nowMs)}
+                      </span>
+                      <span><strong>First discovered:</strong> {formatIstTimestamp(j.first_discovered_at)}</span>
+                      <span><strong>Job posted:</strong> {formatIstTimestamp(j.posting_date)}</span>
+                      {j.last_updated_at && <span><strong>Last updated:</strong> {formatIstTimestamp(j.last_updated_at)}</span>}
+                    </div>
+                  </div>
+                  {!isRead && (
+                    <button
+                      onClick={() => markAlertRead(j.id)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-700 shrink-0 self-start sm:self-center"
+                    >
+                      Mark read
+                    </button>
+                  )}
                 </div>
-              </a>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
-      {filtered.length === 0 ? (
-        <div className="glass-card rounded-2xl p-10 text-center text-slate-500 text-sm">
-          <Bell className="w-6 h-6 mx-auto mb-2 text-slate-400" />
-          {filter === 'unread' ? 'All caught up! No unread activity notifications.' : 'No notifications in this view yet.'}
-        </div>
-      ) : (
+      {filteredActivity.length > 0 && (
         <div className="space-y-2.5">
-          {filtered.map((n) => (
+          {filteredActivity.map((n) => (
             <div
               key={n.id}
               className={`glass-card rounded-2xl p-4 flex items-start justify-between gap-3 ${!n.is_read ? 'border-blue-300 bg-blue-50/30' : ''}`}
@@ -96,12 +203,19 @@ export function NotificationsPage() {
               <div>
                 <div className="font-semibold text-sm text-slate-900">{n.title}</div>
                 <div className="text-xs text-slate-600 mt-0.5">{n.message}</div>
+                <div className="text-[11px] text-slate-500 mt-1">
+                  {formatRelativeTime(n.created_at, nowMs)} • {formatIstTimestamp(n.created_at)}
+                </div>
               </div>
-              <span className="text-[11px] text-slate-400 shrink-0">
-                {new Date(n.created_at).toLocaleDateString()}
-              </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {filteredAlerts.length === 0 && filteredActivity.length === 0 && (
+        <div className="glass-card rounded-2xl p-10 text-center text-slate-500 text-sm">
+          <Bell className="w-6 h-6 mx-auto mb-2 text-slate-400" />
+          {filter === 'unread' ? 'All caught up! No unread notifications or job alerts.' : 'No notifications in this view yet.'}
         </div>
       )}
     </div>
@@ -123,7 +237,6 @@ export function SettingsPage() {
       last_successful_collection?: string | null;
     }[]
   >([]);
-
   const [portalMatrix, setPortalMatrix] = useState<
     {
       portal_name: string;
@@ -178,7 +291,7 @@ export function SettingsPage() {
                 <th className="py-2 pr-3">Last Fetched</th>
                 <th className="py-2 pr-3">Accepted</th>
                 <th className="py-2 pr-3">Consolidated</th>
-                <th className="py-2 pr-3">Last Success</th>
+                <th className="py-2 pr-3">Last Success (IST)</th>
                 <th className="py-2">Last Audit Summary</th>
               </tr>
             </thead>
@@ -197,7 +310,7 @@ export function SettingsPage() {
                   <td className="py-2.5 pr-3 text-emerald-700 font-medium">{c.last_run_created}</td>
                   <td className="py-2.5 pr-3 text-slate-600">{c.last_run_consolidated}</td>
                   <td className="py-2.5 pr-3 text-slate-500 whitespace-nowrap">
-                    {c.last_successful_collection ? new Date(c.last_successful_collection).toLocaleString() : '—'}
+                    {c.last_successful_collection ? formatIstTimestamp(c.last_successful_collection) : '—'}
                   </td>
                   <td className="py-2.5 text-slate-500">{c.last_run_summary || '—'}</td>
                 </tr>
@@ -280,7 +393,7 @@ export function SettingsPage() {
 
       <div className="glass-card rounded-2xl p-5 text-xs text-slate-600 space-y-2">
         <h3 className="font-semibold text-slate-900 text-sm">Privacy & Data Transparency</h3>
-        <p>• Resume upload is optional and stored privately; deleting it never affects job discovery.</p>
+        <p>• Resume upload is optional and processed privately; deleting it never affects job discovery.</p>
         <p>• Opening an external application link never automatically marks a job as applied.</p>
         <p>• Unverified listings are not automatically labeled fake, and AI-estimated salaries are never fabricated without comparable data.</p>
       </div>

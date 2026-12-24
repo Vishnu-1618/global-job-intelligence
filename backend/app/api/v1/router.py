@@ -201,6 +201,8 @@ def _serialize_job(job: Job, include_details: bool = False, resume_skills: Optio
         "relocation_evidence": job.relocation_evidence,
         "international_eligibility": job.international_eligibility,
         "posting_date": job.posting_date.isoformat() if job.posting_date else None,
+        "first_discovered_at": job.created_at.isoformat() if job.created_at else None,
+        "last_updated_at": job.updated_at.isoformat() if job.updated_at else None,
         "availability_status": job.availability_status,
         "verification_status": job.verification_status,
         "primary_application_url": job.primary_application_url,
@@ -1662,6 +1664,181 @@ def compare_resume_with_job(body: ResumeJobCompareIn, db: Session = Depends(get_
         "suggestions": suggestions,
         "improved_summary_draft": improved_summary,
         "notice": "Transparent keyword & skill comparison only — does not guarantee passing every ATS system and never fabricates qualifications.",
+    }
+
+
+@router.post("/resumes/extract-file")
+async def extract_resume_file_endpoint(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    """Extract and analyze an uploaded PDF or DOCX resume (works with or without login).
+    Never invents skills, qualifications, projects, or experience.
+    """
+    fname = file.filename or "resume.pdf"
+    ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+    if ext not in {"pdf", "docx"}:
+        raise HTTPException(status_code=400, detail="Unsupported file format. Please upload a PDF or DOCX resume.")
+    content = await file.read()
+    max_bytes = get_settings().MAX_UPLOAD_MB * 1024 * 1024
+    if not content:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
+    if len(content) > max_bytes:
+        raise HTTPException(status_code=400, detail=f"File exceeds {get_settings().MAX_UPLOAD_MB} MB limit.")
+    try:
+        text = extract_text_from_bytes(content, ext)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not parse {ext.upper()} document: {str(exc)[:180]}")
+    if len((text or "").strip()) < 20:
+        raise HTTPException(status_code=400, detail="Could not extract readable text from this file (it may be scanned/image-only). Please upload a text-based PDF or DOCX.")
+
+    import re as _re
+    analysis = analyze_resume_text(text)
+    prof = analysis["structured_profile"]
+    sections = prof.get("sections_found", {})
+    score = 30
+    score += 15 if sections.get("education") else 0
+    score += 15 if sections.get("experience") else 0
+    score += 15 if sections.get("projects") else 0
+    score += 10 if sections.get("certifications") else 0
+    score += 10 if prof.get("has_metrics") else 0
+    score += 5 if len(analysis["explicit_skills"]) >= 5 else 0
+    completeness = min(100, score)
+
+    grad_match = _re.search(r"\b(201[89]|202[0-9]|2030)\b", text)
+    skills_low = {s.lower() for s in analysis["explicit_skills"]}
+    recommended_roles = []
+    if {"python", "sql"} & skills_low:
+        recommended_roles.append("Python Developer (Fresher / Entry Level)")
+    if {"machine learning", "nlp", "llm", "ai", "pytorch", "tensorflow"} & skills_low:
+        recommended_roles.append("AI / ML / GenAI Intern")
+    if {"sql", "excel", "tableau", "power bi", "data analysis"} & skills_low:
+        recommended_roles.append("Data Analyst (Fresher)")
+    if {"react", "typescript", "javascript", "html", "css"} & skills_low:
+        recommended_roles.append("Frontend / Full-Stack Junior Developer")
+    if not recommended_roles:
+        recommended_roles.append("IT Graduate Trainee / Technical Support Entry Level")
+
+    rows = db.query(Job.required_skills).filter(Job.availability_status == "ACTIVE").all()
+    market_counts: dict[str, int] = {}
+    for (sks,) in rows:
+        if isinstance(sks, list):
+            for s in sks:
+                market_counts[s] = market_counts.get(s, 0) + 1
+    top_market = [k for k, _ in sorted(market_counts.items(), key=lambda kv: kv[1], reverse=True)[:12]]
+    missing_market = [s for s in top_market if s.lower() not in skills_low][:6]
+
+    ats_checks = [
+        {"check": "Education section detected", "passed": bool(sections.get("education"))},
+        {"check": "Projects section detected", "passed": bool(sections.get("projects"))},
+        {"check": "Experience / Internship section detected", "passed": bool(sections.get("experience"))},
+        {"check": "Certifications section detected", "passed": bool(sections.get("certifications"))},
+        {"check": "Quantified achievements / metrics detected", "passed": bool(prof.get("has_metrics"))},
+        {"check": "At least 5 technical/professional skills found", "passed": len(analysis["explicit_skills"]) >= 5},
+    ]
+    return {
+        "filename": fname[:255],
+        "file_type": ext,
+        "extracted_text": text[:30000],
+        **analysis,
+        "completeness_score": completeness,
+        "graduation_year_detected": grad_match.group(1) if grad_match else None,
+        "recommended_roles": recommended_roles,
+        "missing_in_demand_skills": missing_market,
+        "ats_checks": ats_checks,
+        "notice": "All findings are extracted directly from your uploaded PDF/DOCX. No skills, experience, or achievements are invented.",
+    }
+
+
+class ResumeMultiCompareIn(BaseModel):
+    resume_text: str = Field(min_length=10, max_length=30000)
+    resume_skills: Optional[list[str]] = None
+    job_ids: list[str] = Field(min_length=1, max_length=20)
+
+
+@router.post("/resumes/compare-jobs")
+def compare_resume_with_multiple_jobs(body: ResumeMultiCompareIn, db: Session = Depends(get_db)):
+    """Compare uploaded resume content against multiple exact selected job IDs, sorted by relevance."""
+    unique_ids = list(dict.fromkeys(jid.strip() for jid in body.job_ids if jid and jid.strip()))
+    if not unique_ids:
+        raise HTTPException(status_code=400, detail="Select at least one valid job ID to compare.")
+
+    jobs = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter(Job.id.in_(unique_ids))
+        .all()
+    )
+    by_id = {j.id: j for j in jobs}
+    missing_ids = [jid for jid in unique_ids if jid not in by_id]
+
+    analysis = analyze_resume_text(body.resume_text)
+    resume_skills = list(dict.fromkeys(
+        (body.resume_skills if body.resume_skills is not None else []) + analysis["explicit_skills"]
+    )) if body.resume_skills else analysis["explicit_skills"]
+
+    r_emb, emb_backend = generate_embedding(body.resume_text)
+    is_sem = emb_backend in {"local_all_minilm_l6_v2", "hf_all_minilm_l6_v2"}
+
+    comparisons = []
+    for jid in unique_ids:
+        j = by_id.get(jid)
+        if not j:
+            continue
+        is_fresher, elig_reason = fresher_eligibility_info(j.experience_level, j.normalized_title)
+        desc = (j.description or "").strip()
+        job_skills = j.required_skills or []
+        match = compute_hybrid_match(
+            resume_text=body.resume_text,
+            resume_skills=resume_skills,
+            job_title=j.normalized_title,
+            job_description=desc,
+            job_skills=job_skills,
+            fresher_eligible=is_fresher,
+            resume_embedding=r_emb,
+            resume_backend=emb_backend,
+        )
+        comparisons.append({
+            "job_id": j.id,
+            "job_title": j.normalized_title,
+            "company": j.company.name if j.company else "Unknown",
+            "location": j.normalized_location,
+            "country": j.country,
+            "experience_label": EXPERIENCE_LABELS.get(j.experience_level, j.experience_level),
+            "fresher_eligible": is_fresher,
+            "eligibility_reason": elig_reason,
+            "availability_status": j.availability_status,
+            "description_available": bool(desc),
+            "primary_application_url": j.primary_application_url,
+            "match_score": match["match_score"],
+            "is_semantic": match["is_semantic"],
+            "embedding_backend": match["embedding_backend"],
+            "components": match["components"],
+            "matched_skills": match["matched_skills"],
+            "not_found_in_resume": match["missing_skills"],
+            "education_detected_in_resume": bool(analysis["structured_profile"].get("sections_found", {}).get("education")),
+            "explanation": (
+                match["explanation"]
+                + (" Note: Skills under 'Not found in resume' may simply be omitted from your document." if match["missing_skills"] else "")
+            ),
+            "llm_generated": False,
+        })
+
+    comparisons.sort(key=lambda c: c["match_score"], reverse=True)
+    return {
+        "embedding_backend": emb_backend,
+        "is_semantic": is_sem,
+        "llm_generated": False,
+        "resume_skills_used": resume_skills,
+        "requested_count": len(unique_ids),
+        "compared_count": len(comparisons),
+        "missing_or_deleted_job_ids": missing_ids,
+        "comparisons": comparisons,
+        "notice": (
+            "Sorted by relevance using neural 384-dim semantic + skill overlap scoring."
+            if is_sem
+            else "Sorted by relevance using non-semantic lexical 384-dim hash + skill overlap matching (not LLM-generated)."
+        ),
     }
 
 
