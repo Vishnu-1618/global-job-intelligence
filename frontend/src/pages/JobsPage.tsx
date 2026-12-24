@@ -53,6 +53,46 @@ export default function JobsPage({
   const [maxAgeDays, setMaxAgeDays] = useState(Number(searchParams.get('max_age_days')) || 365);
   const [sort, setSort] = useState(searchParams.get('sort') || 'fresher_first');
   const [interpretedChips, setInterpretedChips] = useState<Array<[string, string]>>([]);
+  const [resumeMatchNote, setResumeMatchNote] = useState('');
+
+  const handleFindByResume = async () => {
+    setResumeMatchNote('');
+    let stored: { extracted_text?: string; filename?: string } | null = null;
+    try {
+      const raw = localStorage.getItem('gji_uploaded_resume_analysis_v2');
+      stored = raw ? JSON.parse(raw) : null;
+    } catch {
+      stored = null;
+    }
+    if (!stored?.extracted_text) {
+      setResumeMatchNote('Upload a PDF or DOCX resume on the Resume Intelligence page first to discover matching jobs.');
+      return;
+    }
+    const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+    if (!apiBase) return;
+    setLoading(true);
+    try {
+      const r = await fetch(`${apiBase}/jobs/semantic-match`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resume_text: stored.extracted_text,
+          country: country || undefined,
+          limit: 24,
+        }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        setJobs(d.items || []);
+        setTotalJobs((d.items || []).length);
+        setResumeMatchNote(
+          `Showing ${(d.items || []).length} job(s) ranked for "${stored.filename || 'uploaded resume'}" — ${d.is_semantic ? 'Neural MiniLM 384d' : 'Lexical Hash 384d (non-semantic fallback)'}.`,
+        );
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const runSearch = async (targetPage = page, override?: Partial<JobFilters>) => {
     setLoading(true);
@@ -215,14 +255,30 @@ export default function JobsPage({
             {maxAgeDays === 365 ? 'All active dates' : `Last ${maxAgeDays} days`}
           </p>
         </div>
-        <button
-          onClick={handleForceRefresh}
-          className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 inline-flex items-center gap-1.5 self-start"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          Sync Live Feeds
-        </button>
+        <div className="flex flex-wrap gap-2 self-start">
+          <button
+            type="button"
+            onClick={handleFindByResume}
+            className="px-3.5 py-2 rounded-xl gradient-brand text-white text-sm font-semibold hover:opacity-95 inline-flex items-center gap-1.5 shadow-sm"
+          >
+            <Sparkles className="w-4 h-4" />
+            Find Jobs Based on My Resume
+          </button>
+          <button
+            onClick={handleForceRefresh}
+            className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            Sync Live Feeds
+          </button>
+        </div>
       </div>
+
+      {resumeMatchNote && (
+        <div className="rounded-xl bg-violet-50 border border-violet-200 px-4 py-2 text-xs text-violet-900 font-medium">
+          {resumeMatchNote}
+        </div>
+      )}
 
       {/* Unified Category Tabs (replaces separate Internships & Graduate Programmes page) */}
       <div className="flex flex-wrap gap-2">

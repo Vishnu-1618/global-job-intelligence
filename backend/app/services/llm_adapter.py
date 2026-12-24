@@ -26,10 +26,12 @@ def get_ai_provider_status() -> dict:
     s = get_settings()
     provider = (s.LLM_PROVIDER or "rule_based").lower()
     hf_configured = bool((s.HF_TOKEN or "").strip())
+    groq_configured = bool((s.GROQ_API_KEY or "").strip())
     llm_key_configured = bool((s.LLM_API_KEY or "").strip())
     ollama = detect_ollama_status(s.OLLAMA_BASE_URL) if provider == "ollama" else {"running": False, "models": [], "recommended_8gb_model": "qwen2.5:1.5b"}
     llm_active = (
         (provider in {"gemini", "openai"} and llm_key_configured)
+        or (provider == "groq" and groq_configured)
         or (provider == "huggingface" and hf_configured)
         or (provider == "ollama" and ollama["running"])
     )
@@ -38,6 +40,7 @@ def get_ai_provider_status() -> dict:
         "llm_generation_active": llm_active,
         "paid_api_key_required": False,
         "hf_token_configured": hf_configured,
+        "groq_key_configured": groq_configured,
         "ollama_status": ollama,
         "embedding_dim": 384,
         "embedding_fallback": "deterministic_hash_384 (compatible with all-MiniLM-L6-v2 vector(384))",
@@ -115,6 +118,29 @@ async def generate_assistant_reply(
                 if r.status_code == 200:
                     text = r.json()["choices"][0]["message"]["content"]
                     return {"reply": text, "provider": f"openai:{model}", "evidence_count": len(context_jobs)}
+        except Exception:
+            pass
+
+    if provider == "groq" and settings.GROQ_API_KEY:
+        try:
+            model = settings.GROQ_MODEL or "llama-3.1-8b-instant"
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
+                    json={
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt[:3500]},
+                        ],
+                        "max_tokens": 450,
+                        "temperature": 0.3,
+                    },
+                )
+                if r.status_code == 200:
+                    text = r.json()["choices"][0]["message"]["content"]
+                    return {"reply": text, "provider": f"groq:{model}", "evidence_count": len(context_jobs)}
         except Exception:
             pass
 

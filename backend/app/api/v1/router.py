@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, or_
+from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.connectors.job_sources import ensure_connectors_seeded, sync_all_sources
@@ -615,7 +615,12 @@ def list_jobs(
     if q:
         like = f"%{q.strip()}%"
         query = query.join(Company, Job.company_id == Company.id).filter(
-            or_(Job.normalized_title.ilike(like), Job.description.ilike(like), Company.name.ilike(like))
+            or_(
+                Job.normalized_title.ilike(like),
+                Job.description.ilike(like),
+                Company.name.ilike(like),
+                cast(Job.required_skills, String).ilike(like),
+            )
         )
     if country:
         norm_country = normalize_country_query(country)
@@ -685,7 +690,51 @@ def list_jobs(
 
     total = query.count()
     resume_skills = _get_active_resume_skills(db, user)
-    if sort in {"fresher_first", "india_first"}:
+    if q and q.strip():
+        q_low = q.strip().lower()
+        q_tokens = [t for t in q_low.split() if len(t) > 1]
+        SYNONYMS = {
+            "python": ["fastapi", "django", "flask"],
+            "generative": ["genai", "llm", "rag", "openai"],
+            "genai": ["generative ai", "llm", "rag"],
+            "llm": ["generative ai", "genai", "nlp", "rag"],
+            "sql": ["postgresql", "mysql", "database"],
+            "ml": ["machine learning", "ai"],
+            "ai": ["machine learning", "llm", "generative ai", "nlp"],
+        }
+        import re as _re
+
+        def _rel_score(job: Job) -> tuple[float, int]:
+            title_l = (job.normalized_title or "").lower()
+            comp_l = (job.company.name if job.company else "").lower()
+            skills_l = " ".join(s.lower() for s in (job.required_skills or []))
+            desc_l = (job.description or "").lower()
+            sc = 0.0
+            if q_low in title_l:
+                sc += 100.0
+            for tok in q_tokens:
+                pat = rf"\b{_re.escape(tok)}\b"
+                if _re.search(pat, title_l):
+                    sc += 45.0
+                if _re.search(pat, skills_l):
+                    sc += 30.0
+                if _re.search(pat, comp_l):
+                    sc += 25.0
+                if _re.search(pat, desc_l):
+                    sc += 4.0
+                for syn in SYNONYMS.get(tok, []):
+                    if syn in title_l:
+                        sc += 25.0
+                    elif syn in skills_l:
+                        sc += 15.0
+            return (sc, _location_tier(job.country, job.normalized_location, job.work_arrangement)[0])
+
+        all_rows = query.order_by(Job.posting_date.desc().nullslast(), Job.created_at.desc()).all()
+        all_rows.sort(key=_rel_score, reverse=True)
+        start = (page - 1) * page_size
+        rows = all_rows[start:start + page_size]
+        items = [_serialize_job(j, resume_skills=resume_skills) for j in rows]
+    elif sort in {"fresher_first", "india_first"}:
         all_rows = query.order_by(Job.posting_date.desc().nullslast(), Job.created_at.desc()).all()
         if sort == "fresher_first":
             all_rows.sort(
