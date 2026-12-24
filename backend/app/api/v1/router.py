@@ -405,6 +405,68 @@ async def trigger_sync(
     return {"synced_at": datetime.now(timezone.utc).isoformat(), "results": results}
 
 
+class IngestBatchIn(BaseModel):
+    source_name: str = Field(min_length=2, max_length=80)
+    items: list[dict] = Field(min_length=1, max_length=200)
+
+
+@router.post("/sources/ingest-batch")
+def ingest_batch(body: IngestBatchIn, db: Session = Depends(get_db)):
+    """Ingest pre-fetched records from a permitted worker (e.g. India-IP NAPS runner)
+    through the exact same strict fresher-only pre-insertion gate and deduplication pipeline.
+    """
+    from app.connectors.job_sources import _parse_dt, upsert_raw_listing
+    ensure_connectors_seeded(db)
+    conn = db.query(ConnectorRegistry).filter_by(name=body.source_name).first()
+    run = CollectionRun(connector_name=body.source_name, status="RUNNING")
+    db.add(run)
+    db.commit()
+
+    created = consolidated = rejected_exp = rejected_unclear = updated = 0
+    for raw in body.items:
+        if not isinstance(raw, dict) or not raw.get("url") or not raw.get("title"):
+            continue
+        item = dict(raw)
+        item["source_name"] = body.source_name
+        if isinstance(item.get("posted_at"), str):
+            item["posted_at"] = _parse_dt(item["posted_at"])
+        outcome = upsert_raw_listing(db, item)
+        if outcome == "created":
+            created += 1
+        elif outcome == "consolidated":
+            consolidated += 1
+        elif outcome == "updated":
+            updated += 1
+        elif outcome == "rejected_experienced":
+            rejected_exp += 1
+        elif outcome == "rejected_unclear":
+            rejected_unclear += 1
+
+    now = datetime.now(timezone.utc)
+    run.status = "COMPLETED"
+    run.fetched_count = len(body.items)
+    run.created_count = created
+    run.consolidated_count = consolidated
+    run.error_message = f"Rejected experienced={rejected_exp}, unclear={rejected_unclear}" if (rejected_exp or rejected_unclear) else None
+    run.completed_at = now
+    if conn:
+        conn.status = "ACTIVE"
+        conn.last_successful_collection = now
+        conn.last_failure = None
+        conn.total_fetched = (conn.total_fetched or 0) + len(body.items)
+    db.commit()
+    return {
+        "source": body.source_name,
+        "status": "COMPLETED",
+        "fetched": len(body.items),
+        "created": created,
+        "consolidated": consolidated,
+        "updated": updated,
+        "rejected_experienced": rejected_exp,
+        "rejected_unclear": rejected_unclear,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Auth & User Preferences
 # ---------------------------------------------------------------------------
