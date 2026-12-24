@@ -231,7 +231,9 @@ def classify_category(title: str, raw_category: str = "") -> str:
     blob = f"{title} {raw_category}".lower()
     if any(k in blob for k in ["cybersecurity", "security engineer", "infosec", "penetration", "appsec", "soc analyst"]):
         return "Cybersecurity"
-    if any(k in blob for k in ["software", "engineer", "developer", "backend", "frontend", "full stack", "fullstack", "devops", "sre", "qa ", "mobile", "cloud engineer", "architect", "ios", "android"]):
+    if any(k in blob for k in ["data entry", "domestic data entry", "digital mitra", "office assistant", "back office", "computer operator"]):
+        return "Operations & Admin"
+    if any(k in blob for k in ["software", "programmer", "engineer", "developer", "backend", "frontend", "full stack", "fullstack", "devops", "sre", "qa ", "mobile", "cloud engineer", "architect", "ios", "android"]):
         return "Software Engineering"
     if any(k in blob for k in ["data ", "machine learning", "ml ", "ai ", "analytics", "scientist", "business intelligence", "bi "]):
         return "Data & AI"

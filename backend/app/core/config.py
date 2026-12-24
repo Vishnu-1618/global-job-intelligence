@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     ADZUNA_APP_KEY: str = ""
     RAPIDAPI_KEY: str = ""
 
+    # Shared secret for automated batch ingestion (POST /api/v1/sources/ingest-batch)
+    INGEST_SECRET: str = ""
+
     @property
     def normalized_database_url(self) -> str:
         url = (self.DATABASE_URL or "").strip()

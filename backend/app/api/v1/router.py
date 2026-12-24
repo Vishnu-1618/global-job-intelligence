@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_
@@ -405,16 +406,47 @@ async def trigger_sync(
     return {"synced_at": datetime.now(timezone.utc).isoformat(), "results": results}
 
 
+class IngestJobItem(BaseModel):
+    external_job_id: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=2, max_length=300)
+    company: str = Field(min_length=1, max_length=200)
+    location: str = Field(default="India", max_length=255)
+    remote: bool = False
+    employment_type: str = Field(default="APPRENTICESHIP", max_length=40)
+    raw_category: str = Field(default="", max_length=120)
+    description: str = Field(default="", max_length=12000)
+    raw_salary: Optional[str] = Field(default=None, max_length=120)
+    salary_min: Optional[float] = Field(default=None, ge=0)
+    salary_max: Optional[float] = Field(default=None, ge=0)
+    salary_currency: Optional[str] = Field(default=None, max_length=10)
+    url: str = Field(min_length=8, max_length=1000)
+    posted_at: Optional[str] = Field(default=None, max_length=64)
+    explicit_visa: Optional[bool] = None
+
+
 class IngestBatchIn(BaseModel):
     source_name: str = Field(min_length=2, max_length=80)
-    items: list[dict] = Field(min_length=1, max_length=200)
+    items: list[IngestJobItem] = Field(min_length=1, max_length=100)
 
 
 @router.post("/sources/ingest-batch")
-def ingest_batch(body: IngestBatchIn, db: Session = Depends(get_db)):
-    """Ingest pre-fetched records from a permitted worker (e.g. India-IP NAPS runner)
-    through the exact same strict fresher-only pre-insertion gate and deduplication pipeline.
+def ingest_batch(
+    body: IngestBatchIn,
+    x_ingest_secret: Optional[str] = Header(default=None, alias="X-Ingest-Secret"),
+    db: Session = Depends(get_db),
+):
+    """Hardened batch ingestion endpoint for scheduled India-IP workers.
+    Requires `X-Ingest-Secret` matching `INGEST_SECRET` (fails closed in production if unset).
+    Every item is validated and routed through the strict fresher-only pre-insertion gate.
     """
+    settings = get_settings()
+    expected = (settings.INGEST_SECRET or "").strip()
+    if expected:
+        if not x_ingest_secret or not hmac.compare_digest(x_ingest_secret.strip(), expected):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing X-Ingest-Secret header")
+    elif (settings.APP_ENV or "").lower() == "production":
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="INGEST_SECRET is not configured on this production server")
+
     from app.connectors.job_sources import _parse_dt, upsert_raw_listing
     ensure_connectors_seeded(db)
     conn = db.query(ConnectorRegistry).filter_by(name=body.source_name).first()
@@ -422,12 +454,15 @@ def ingest_batch(body: IngestBatchIn, db: Session = Depends(get_db)):
     db.add(run)
     db.commit()
 
-    created = consolidated = rejected_exp = rejected_unclear = updated = 0
-    for raw in body.items:
-        if not isinstance(raw, dict) or not raw.get("url") or not raw.get("title"):
+    created = consolidated = rejected_exp = rejected_unclear = updated = skipped_invalid = 0
+    for validated in body.items:
+        url = validated.url.strip()
+        if not (url.startswith("https://") or url.startswith("http://")):
+            skipped_invalid += 1
             continue
-        item = dict(raw)
+        item = validated.model_dump()
         item["source_name"] = body.source_name
+        item["url"] = url
         if isinstance(item.get("posted_at"), str):
             item["posted_at"] = _parse_dt(item["posted_at"])
         outcome = upsert_raw_listing(db, item)
@@ -447,7 +482,14 @@ def ingest_batch(body: IngestBatchIn, db: Session = Depends(get_db)):
     run.fetched_count = len(body.items)
     run.created_count = created
     run.consolidated_count = consolidated
-    run.error_message = f"Rejected experienced={rejected_exp}, unclear={rejected_unclear}" if (rejected_exp or rejected_unclear) else None
+    parts = []
+    if updated:
+        parts.append(f"updated={updated}")
+    if rejected_exp or rejected_unclear:
+        parts.append(f"rejected_exp={rejected_exp}, unclear={rejected_unclear}")
+    if skipped_invalid:
+        parts.append(f"invalid_url={skipped_invalid}")
+    run.error_message = "; ".join(parts) if parts else None
     run.completed_at = now
     if conn:
         conn.status = "ACTIVE"
@@ -464,6 +506,7 @@ def ingest_batch(body: IngestBatchIn, db: Session = Depends(get_db)):
         "updated": updated,
         "rejected_experienced": rejected_exp,
         "rejected_unclear": rejected_unclear,
+        "skipped_invalid": skipped_invalid,
     }
 
 

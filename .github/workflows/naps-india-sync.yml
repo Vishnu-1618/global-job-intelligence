@@ -1,0 +1,31 @@
+name: ApprenticeshipIndia (NAPS) Scheduled Sync
+
+# Note: api.apprenticeshipindia.gov.in may return 0 items from non-India cloud IPs.
+# To run reliably from India, attach a lightweight self-hosted India-IP runner label
+# or run backend/scripts/sync_naps_worker.py via local Windows Task Scheduler.
+on:
+  schedule:
+    - cron: "30 */12 * * *"
+  workflow_dispatch:
+
+jobs:
+  naps-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install minimal worker dependencies
+        run: python -m pip install --quiet httpx pydantic pydantic-settings sqlalchemy
+      - name: Run NAPS IT-ITeS ingestion worker
+        env:
+          BACKEND_URL: ${{ vars.BACKEND_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+        working-directory: backend
+        run: |
+          if [ -z "$BACKEND_URL" ] || [ -z "$INGEST_SECRET" ]; then
+            echo "BACKEND_URL or INGEST_SECRET not configured yet. Skipping NAPS sync."
+            exit 0
+          fi
+          python -m scripts.sync_naps_worker --limit 150

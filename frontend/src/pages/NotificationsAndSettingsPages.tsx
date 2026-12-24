@@ -71,6 +71,7 @@ export function SettingsPage() {
       last_run_created: number;
       last_run_consolidated: number;
       last_run_summary?: string | null;
+      last_successful_collection?: string | null;
     }[]
   >([]);
 
@@ -126,7 +127,9 @@ export function SettingsPage() {
                 <th className="py-2 pr-3">Active Fresher</th>
                 <th className="py-2 pr-3">Expired</th>
                 <th className="py-2 pr-3">Last Fetched</th>
-                <th className="py-2 pr-3">Last Accepted</th>
+                <th className="py-2 pr-3">Accepted</th>
+                <th className="py-2 pr-3">Consolidated</th>
+                <th className="py-2 pr-3">Last Success</th>
                 <th className="py-2">Last Audit Summary</th>
               </tr>
             </thead>
@@ -143,6 +146,10 @@ export function SettingsPage() {
                   <td className="py-2.5 pr-3 text-slate-500">{c.expired_fresher_jobs}</td>
                   <td className="py-2.5 pr-3 text-slate-700">{c.last_run_fetched}</td>
                   <td className="py-2.5 pr-3 text-emerald-700 font-medium">{c.last_run_created}</td>
+                  <td className="py-2.5 pr-3 text-slate-600">{c.last_run_consolidated}</td>
+                  <td className="py-2.5 pr-3 text-slate-500 whitespace-nowrap">
+                    {c.last_successful_collection ? new Date(c.last_successful_collection).toLocaleString() : '—'}
+                  </td>
                   <td className="py-2.5 text-slate-500">{c.last_run_summary || '—'}</td>
                 </tr>
               ))}
