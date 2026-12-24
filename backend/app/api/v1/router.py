@@ -1828,8 +1828,15 @@ def sources_portal_matrix():
         "restricted_count": sum(1 for p in PORTAL_INVESTIGATION_MATRIX if p["status"] == "RESTRICTED"),
         "unavailable_count": sum(1 for p in PORTAL_INVESTIGATION_MATRIX if p["status"] == "UNAVAILABLE"),
         "portals": PORTAL_INVESTIGATION_MATRIX,
-        "active_alternative_sources": "Official employer ATS boards (Greenhouse, Greenhouse India, Lever, Ashby, SmartRecruiters) + public APIs (Arbeitnow, Himalayas, Jobicy, Remotive, RemoteOK, Working Nomads).",
+        "active_alternative_sources": "Official employer ATS boards (Greenhouse, Greenhouse India, Lever, Ashby, SmartRecruiters) + public APIs (ApprenticeshipIndia NAPS, Arbeitnow, Himalayas, Jobicy, Remotive, RemoteOK, Working Nomads).",
     }
+
+
+@router.post("/sources/portals/probe")
+async def probe_all_15_portals():
+    """Run all 15 independent public portal adapters with strict robots/403 circuit-breakers."""
+    from app.connectors.portal_adapters import run_all_portal_probes
+    return await asyncio.to_thread(run_all_portal_probes)
 
 
 class RagAskIn(BaseModel):
