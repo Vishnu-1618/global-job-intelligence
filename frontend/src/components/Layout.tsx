@@ -20,16 +20,16 @@ import { getDataMode } from '../services/api';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/jobs', label: 'Discover Jobs', icon: Briefcase },
-  { to: '/search', label: 'Global Search', icon: Search },
-  { to: '/companies', label: 'Companies', icon: Building2 },
-  { to: '/saved', label: 'Saved Jobs', icon: Bookmark },
-  { to: '/applications', label: 'Application Tracker', icon: ClipboardCheck },
+  { to: '/jobs', label: 'Find Jobs', icon: Briefcase },
+  { to: '/internships', label: 'Internships & Grad', icon: GraduationCap },
+  { to: '/search', label: 'AI Search', icon: Search },
   { to: '/assistant', label: 'AI Career Assistant', icon: Bot },
   { to: '/resume', label: 'Resume Intelligence', icon: FileText },
-  { to: '/roadmap', label: 'Roadmap & Interview', icon: GraduationCap },
+  { to: '/applications', label: 'My Applications', icon: ClipboardCheck },
+  { to: '/saved', label: 'Saved Jobs', icon: Bookmark },
+  { to: '/roadmap', label: 'Career Roadmap', icon: Building2 },
   { to: '/notifications', label: 'Notifications', icon: Bell },
-  { to: '/settings', label: 'Sources & Settings', icon: Settings },
+  { to: '/settings', label: 'Settings & Sources', icon: Settings },
 ];
 
 export default function Layout() {

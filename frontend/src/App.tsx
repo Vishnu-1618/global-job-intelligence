@@ -17,7 +17,8 @@ export default function App() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<DashboardPage />} />
-          <Route path="/jobs" element={<JobsPage title="Discover Global Jobs" />} />
+          <Route path="/jobs" element={<JobsPage title="Find Fresher Jobs" />} />
+          <Route path="/internships" element={<JobsPage title="Internships & Graduate Programmes" defaultExpLevel="INTERNSHIP" />} />
           <Route path="/search" element={<GlobalSearchPage />} />
           <Route path="/jobs/:id" element={<JobDetailPage />} />
           <Route path="/companies" element={<CompaniesPage />} />

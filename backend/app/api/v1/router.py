@@ -994,6 +994,18 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
     jobs_24h = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.posting_date >= cutoff_24h).scalar() or 0
     fresher_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_LEVELS | {"INTERN_OR_ENTRY", "ENTRY"}))).scalar() or 0
     internships = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.experience_level == "INTERNSHIP").scalar() or 0
+    full_time_fresher = max(0, fresher_jobs - internships)
+    multi_source_jobs = (
+        db.query(func.count())
+        .select_from(
+            db.query(JobSourceRecord.job_id)
+            .group_by(JobSourceRecord.job_id)
+            .having(func.count(JobSourceRecord.id) > 1)
+            .subquery()
+        )
+        .scalar()
+        or 0
+    )
     india_jobs = db.query(func.count(Job.id)).filter(Job.availability_status == "ACTIVE", Job.country == "India").scalar() or 0
     tamil_nadu_jobs = db.query(func.count(Job.id)).filter(
         Job.availability_status == "ACTIVE",
@@ -1055,6 +1067,8 @@ def dashboard_analytics(db: Session = Depends(get_db), user: Optional[User] = De
             "jobs_24h": jobs_24h,
             "fresher_jobs": fresher_jobs,
             "internships": internships,
+            "full_time_fresher_jobs": full_time_fresher,
+            "multi_source_jobs": multi_source_jobs,
             "india_jobs": india_jobs,
             "tamil_nadu_jobs": tamil_nadu_jobs,
             "posting_date_unknown": posting_date_unknown,

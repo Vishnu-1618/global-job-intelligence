@@ -6,7 +6,15 @@ import JobCard from '../components/JobCard';
 import { fetchJobs, getLocalSavedIds, loadLivePublicJobs, toggleLocalSavedJob } from '../services/api';
 import type { Job } from '../types';
 
-export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = false }: { title?: string; showNlHint?: boolean }) {
+export default function JobsPage({
+  title = 'Find Fresher Jobs',
+  defaultExpLevel = '',
+  showNlHint = false,
+}: {
+  title?: string;
+  defaultExpLevel?: string;
+  showNlHint?: boolean;
+}) {
   const [searchParams] = useSearchParams();
   const [jobs, setJobs] = useState<Job[]>([]);
   const [totalJobs, setTotalJobs] = useState(0);
@@ -20,7 +28,7 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
   const [city, setCity] = useState(searchParams.get('city') || '');
   const [category, setCategory] = useState(searchParams.get('category') || '');
   const [workMode, setWorkMode] = useState(searchParams.get('work_arrangement') || '');
-  const [expLevel, setExpLevel] = useState(searchParams.get('experience_level') || '');
+  const [expLevel, setExpLevel] = useState(searchParams.get('experience_level') || defaultExpLevel);
   const [verification, setVerification] = useState(searchParams.get('verification_status') || '');
   const [fresherOnly, setFresherOnly] = useState(searchParams.get('fresher_only') === 'true');
   const [salaryOnly, setSalaryOnly] = useState(searchParams.get('salary_disclosed') === 'true');
@@ -187,9 +195,9 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
             aria-label="Filter by posting age"
             className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
           >
-            <option value={10}>Last 10 days</option>
+            <option value={1}>Last 24 hours</option>
+            <option value={7}>Last 7 days</option>
             <option value={15}>Last 15 days (default)</option>
-            <option value={20}>Last 20 days</option>
             <option value={30}>Last 30 days</option>
             <option value={365}>All active dates</option>
           </select>
@@ -197,19 +205,15 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
           <select
             value={expLevel}
             onChange={(e) => setExpLevel(e.target.value)}
-            aria-label="Filter by experience level"
-            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
+            aria-label="Filter by fresher opportunity type"
+            className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-900 font-medium"
           >
-            <option value="">All Experience Levels</option>
-            <option value="FRESHER">Fresher / No Experience</option>
+            <option value="">All Fresher Opportunities</option>
+            <option value="FRESHER_ELIGIBLE">Fresher Eligible</option>
             <option value="INTERNSHIP">Internship</option>
-            <option value="GRADUATE_TRAINEE">Graduate / Trainee</option>
-            <option value="ENTRY_LEVEL">Entry Level</option>
-            <option value="0_1_YEARS">0–1 Years</option>
-            <option value="1_2_YEARS">1–2 Years</option>
-            <option value="2_3_YEARS">2–3 Years</option>
-            <option value="3_5_YEARS">3–5 Years</option>
-            <option value="5_PLUS_YEARS">5+ Years</option>
+            <option value="GRADUATE_PROGRAMME">Graduate Programme</option>
+            <option value="GRADUATE_TRAINEE">Graduate Trainee</option>
+            <option value="ENTRY_LEVEL_CONFIRMED">Entry Level (Fresher Confirmed)</option>
           </select>
 
           <select
@@ -223,16 +227,6 @@ export default function JobsPage({ title = 'Discover Global Jobs', showNlHint = 
             <option value="recent">Sort: Most Recent</option>
             <option value="match">Sort: Resume Skill Match</option>
           </select>
-
-          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-800 font-medium cursor-pointer">
-            <input
-              type="checkbox"
-              checked={fresherOnly}
-              onChange={(e) => setFresherOnly(e.target.checked)}
-              className="rounded text-emerald-600"
-            />
-            Fresher Eligible Only
-          </label>
 
           <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white cursor-pointer">
             <input

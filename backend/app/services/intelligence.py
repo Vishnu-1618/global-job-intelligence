@@ -368,10 +368,28 @@ def fresher_eligibility_info(exp_level: str, title: str = "") -> tuple[bool, str
     return (False, None)
 
 
+US_STATE_CODES = {
+    "al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga",
+    "hi", "id", "il", "in", "ia", "ks", "ky", "la", "me", "md",
+    "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj",
+    "nm", "ny", "nc", "nd", "oh", "ok", "or", "pa", "ri", "sc",
+    "sd", "tn", "tx", "ut", "vt", "va", "wa", "wv", "wi", "wy",
+    "dc", "d.c.",
+}
+
+
 def infer_country(location: str | None, remote: bool = False) -> tuple[str, Optional[str]]:
     if not location:
         return ("Global" if remote else "Not Specified", None)
     loc_low = location.strip().lower()
+
+    # Handle "City, ST" US state codes BEFORE ISO country lookup (prevents CA->Canada, IN->India, DE->Germany, HI->HI)
+    parts = [p.strip() for p in re.split(r"[,;/|]", location) if p.strip()]
+    if len(parts) >= 2:
+        last_tok = parts[-1].strip().lower()
+        if last_tok in US_STATE_CODES and not any(k in loc_low for k in ("canada", "ontario", "british columbia", "alberta", "quebec", "india", "germany")):
+            city = parts[0] if parts[0].lower() not in US_STATE_CODES else None
+            return ("United States", city)
 
     # Exact alias match first
     if loc_low in ISO_COUNTRY_MAP:
@@ -380,18 +398,15 @@ def infer_country(location: str | None, remote: bool = False) -> tuple[str, Opti
     for needle, country in COUNTRY_HINTS:
         if len(needle) <= 3:
             if re.search(rf"\b{re.escape(needle)}\b", loc_low):
-                parts = [p.strip() for p in re.split(r"[,;/|]", location) if p.strip()]
                 city = parts[0] if parts and parts[0].lower() not in {country.lower(), needle} else None
                 return (country, city)
         elif needle in loc_low:
-            parts = [p.strip() for p in re.split(r"[,;/|]", location) if p.strip()]
             city = parts[0] if parts and parts[0].lower() not in {country.lower(), needle, "remote", "worldwide"} else None
             return (country, city)
 
     if remote or "remote" in loc_low:
         return ("Global", None)
 
-    parts = [p.strip() for p in re.split(r"[,;/|]", location) if p.strip()]
     last = parts[-1] if parts else "Global"
     norm_last = normalize_country_query(last)
     return (norm_last or "Global", parts[0] if len(parts) > 1 else None)
