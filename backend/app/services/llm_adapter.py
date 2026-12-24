@@ -122,27 +122,56 @@ async def generate_assistant_reply(
             pass
 
     if provider == "groq" and settings.GROQ_API_KEY:
-        try:
-            model = settings.GROQ_MODEL or "llama-3.1-8b-instant"
-            async with httpx.AsyncClient(timeout=15) as client:
-                r = await client.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {settings.GROQ_API_KEY}"},
-                    json={
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_prompt[:3500]},
-                        ],
-                        "max_tokens": 450,
-                        "temperature": 0.3,
-                    },
-                )
-                if r.status_code == 200:
-                    text = r.json()["choices"][0]["message"]["content"]
-                    return {"reply": text, "provider": f"groq:{model}", "evidence_count": len(context_jobs)}
-        except Exception:
-            pass
+        import logging
+        _log = logging.getLogger(__name__)
+        candidates = []
+        primary_model = (settings.GROQ_MODEL or "").strip() or "llama-3.3-70b-versatile"
+        for m in [primary_model, "llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2-9b-it"]:
+            if m and m not in candidates:
+                candidates.append(m)
+        last_err = None
+        async with httpx.AsyncClient(timeout=20) as client:
+            for model in candidates:
+                try:
+                    r = await client.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {settings.GROQ_API_KEY.strip()}",
+                            "Content-Type": "application/json",
+                            "User-Agent": "GlobalJobIQ/1.0",
+                        },
+                        json={
+                            "model": model,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_prompt[:3800]},
+                            ],
+                            "max_tokens": 550,
+                            "temperature": 0.3,
+                        },
+                    )
+                    if r.status_code == 200:
+                        text = r.json()["choices"][0]["message"]["content"]
+                        return {"reply": text, "provider": f"groq:{model}", "evidence_count": len(context_jobs)}
+                    # Do NOT expose key or full body; record only HTTP status + error code/message snippet
+                    try:
+                        err_obj = r.json().get("error", {})
+                        last_err = f"http_{r.status_code}:{err_obj.get('code') or err_obj.get('type') or str(err_obj.get('message',''))[:100]}"
+                    except Exception:
+                        last_err = f"http_{r.status_code}"
+                    _log.warning("Groq model %s failed: %s", model, last_err)
+                    # Stop trying fallback models on invalid API key (401) or rate limit (429)
+                    if r.status_code in (401, 403, 429):
+                        break
+                except Exception as exc:
+                    last_err = f"exc:{type(exc).__name__}"
+                    _log.warning("Groq request exception for %s: %s", model, last_err)
+        return {
+            "reply": _rule_based_reply(user_message, context_jobs, resume_skills),
+            "provider": "rule_based_fallback",
+            "fallback_reason": last_err,
+            "evidence_count": len(context_jobs),
+        }
 
     if provider == "huggingface" and settings.HF_TOKEN:
         try:

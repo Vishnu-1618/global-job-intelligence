@@ -87,10 +87,18 @@ export default function AssistantPage() {
     setBusy(true);
     try {
       if (API_BASE) {
+        let resumeText: string | undefined;
+        try {
+          const raw = localStorage.getItem('gji_uploaded_resume_analysis_v2');
+          const parsed = raw ? JSON.parse(raw) : null;
+          if (parsed?.extracted_text) resumeText = String(parsed.extracted_text).slice(0, 6000);
+        } catch {
+          resumeText = undefined;
+        }
         const r = await fetch(`${API_BASE}/rag/ask`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: q, top_k: 5 }),
+          body: JSON.stringify({ question: q, resume_text: resumeText, top_k: 5 }),
         });
         if (r.ok) {
           const data = await r.json();

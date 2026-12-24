@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     HF_TOKEN: str = ""
     HF_MODEL: str = "Qwen/Qwen2.5-1.5B-Instruct"
     GROQ_API_KEY: str = ""
-    GROQ_MODEL: str = "llama-3.1-8b-instant"
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
 
     DEFAULT_JOB_AGE_DAYS: int = 15
     ENABLE_AUTO_SYNC: bool = False

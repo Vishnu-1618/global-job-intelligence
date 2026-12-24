@@ -157,6 +157,7 @@ async def run_rag_query(
         "question": question,
         "answer": llm_res["reply"],
         "provider": provider,
+        "fallback_reason": llm_res.get("fallback_reason"),
         "llm_generated": llm_generated,
         "embedding_backend": emb_backend,
         "is_semantic": is_semantic,
