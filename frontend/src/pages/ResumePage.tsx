@@ -27,6 +27,34 @@ export default function ResumePage() {
     notice: string;
   } | null>(null);
   const [comparing, setComparing] = useState(false);
+  const [rankedMatches, setRankedMatches] = useState<{
+    embedding_backend: string;
+    is_semantic: boolean;
+    notice: string;
+    items: (Job & { semantic_match?: { match_score: number; matched_skills: string[]; missing_skills: string[]; explanation: string } })[];
+  } | null>(null);
+  const [rankingBusy, setRankingBusy] = useState(false);
+
+  const handleRankFresherJobs = async () => {
+    const text = (pasteText.trim() || activeText.trim());
+    if (text.length < 20 || !API_BASE) {
+      setMsg('Paste your resume text (at least 20 characters) above to rank matching fresher jobs.');
+      return;
+    }
+    setRankingBusy(true);
+    try {
+      const r = await fetch(`${API_BASE}/jobs/semantic-match`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resume_text: text, limit: 6 }),
+      });
+      if (r.ok) {
+        setRankedMatches(await r.json());
+      }
+    } finally {
+      setRankingBusy(false);
+    }
+  };
 
   const [deepReport, setDeepReport] = useState<{
     completeness_score: number;
@@ -143,14 +171,57 @@ export default function ResumePage() {
             placeholder="Paste your education, skills, projects, certifications, and internships here..."
             className="w-full p-3 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30"
           />
-          <button
-            onClick={handlePaste}
-            className="px-4 py-2 rounded-xl gradient-brand text-white text-sm font-semibold"
-          >
-            Analyze Resume & Extract Skills
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={handlePaste}
+              className="px-4 py-2 rounded-xl gradient-brand text-white text-sm font-semibold"
+            >
+              Analyze Resume & Extract Skills
+            </button>
+            <button
+              onClick={handleRankFresherJobs}
+              disabled={rankingBusy}
+              className="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-semibold disabled:opacity-50"
+            >
+              {rankingBusy ? 'Matching...' : 'Find Top Matching Jobs'}
+            </button>
+          </div>
         </div>
       </div>
+
+      {rankedMatches && (
+        <div className="glass-card rounded-2xl p-5 space-y-3 border-emerald-200">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold text-slate-900 text-sm">Top Matching Fresher Jobs (384-dim Hybrid Ranking)</h2>
+              <p className="text-xs text-slate-500">{rankedMatches.notice}</p>
+            </div>
+            <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold border border-slate-200">
+              {rankedMatches.is_semantic ? 'Neural MiniLM' : 'Lexical Hash 384d'} • {rankedMatches.embedding_backend}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            {rankedMatches.items.map((j) => (
+              <a
+                key={j.id}
+                href={`/jobs/${encodeURIComponent(j.id)}`}
+                className="block rounded-xl bg-slate-50 border border-slate-200 hover:border-blue-300 p-3.5 space-y-1.5 transition-colors"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-semibold text-slate-900">{j.title}</div>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold shrink-0">
+                    {j.semantic_match?.match_score ?? 0}%
+                  </span>
+                </div>
+                <div className="text-slate-600">{j.company} • {j.location} ({j.country})</div>
+                {j.semantic_match?.explanation && (
+                  <div className="text-[11px] text-slate-500">{j.semantic_match.explanation}</div>
+                )}
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Compare Resume Against Real Fresher Job */}
       <div className="glass-card rounded-2xl p-5 space-y-3 border-violet-200">

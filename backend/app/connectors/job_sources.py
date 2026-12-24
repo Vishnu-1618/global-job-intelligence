@@ -635,6 +635,18 @@ async def fetch_smartrecruiters(limit: int = 80) -> list[dict]:
                     exp_label = (it.get("experienceLevel") or {}).get("label") or ""
                     emp_type = ((it.get("typeOfEmployment") or {}).get("label") or "FULL_TIME").upper().replace(" ", "_").replace("-", "_")
                     dept = (it.get("department") or {}).get("label") or ""
+                    full_desc = ""
+                    if jid:
+                        try:
+                            dr = await client.get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{jid}")
+                            if dr.status_code == 200:
+                                secs = (dr.json().get("jobAd") or {}).get("sections") or {}
+                                joined = "\n\n".join(
+                                    (v.get("text") or "") for v in secs.values() if isinstance(v, dict) and v.get("text")
+                                )
+                                full_desc = strip_html(joined)[:4000]
+                        except Exception:
+                            full_desc = ""
                     out.append({
                         "source_name": "SmartRecruiters",
                         "external_job_id": f"{slug}:{jid}",
@@ -645,7 +657,7 @@ async def fetch_smartrecruiters(limit: int = 80) -> list[dict]:
                         "remote": bool(loc.get("remote")),
                         "employment_type": emp_type,
                         "raw_category": dept,
-                        "description": f"Official {comp_name} India career opening in {loc_name}. Experience level: {exp_label or 'See official posting'}. Apply directly on {comp_name}'s official SmartRecruiters career portal.",
+                        "description": full_desc or f"Official {comp_name} India career opening in {loc_name}. Experience level: {exp_label or 'See official posting'}. Apply directly on {comp_name}'s official SmartRecruiters career portal.",
                         "raw_salary": None,
                         "url": public_url,
                         "posted_at": _parse_dt(it.get("releasedDate")),

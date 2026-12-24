@@ -4,11 +4,24 @@ import { Bot, CheckCircle2, MessageSquare, Mic, Send, Sparkles, User } from 'luc
 import { askAssistant } from '../services/api';
 import type { Job } from '../types';
 
+interface RagCitation {
+  id: string;
+  job_id?: string | null;
+  title: string;
+  source: string;
+  url: string;
+  score: number;
+  type: string;
+}
+
 interface Msg {
   role: 'user' | 'assistant';
   text: string;
   jobs?: Job[];
+  citations?: RagCitation[];
   provider?: string;
+  llm_generated?: boolean;
+  is_semantic?: boolean;
 }
 
 interface MockQuestion {
@@ -73,6 +86,28 @@ export default function AssistantPage() {
     setInput('');
     setBusy(true);
     try {
+      if (API_BASE) {
+        const r = await fetch(`${API_BASE}/rag/ask`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: q, top_k: 5 }),
+        });
+        if (r.ok) {
+          const data = await r.json();
+          setMessages((m) => [
+            ...m,
+            {
+              role: 'assistant',
+              text: data.answer,
+              citations: data.citations || [],
+              provider: data.provider,
+              llm_generated: data.llm_generated,
+              is_semantic: data.is_semantic,
+            },
+          ]);
+          return;
+        }
+      }
       const res = await askAssistant(q);
       setMessages((m) => [...m, { role: 'assistant', text: res.reply, jobs: res.jobs, provider: res.provider }]);
     } finally {
@@ -164,6 +199,29 @@ export default function AssistantPage() {
                   }`}
                 >
                   {m.text}
+                  {m.provider && (
+                    <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-700 font-semibold">
+                        {m.llm_generated ? `LLM: ${m.provider}` : 'Rule-Based Grounded Fallback'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                        {m.is_semantic ? 'Neural MiniLM Embeddings' : 'Lexical 384d Retrieval'}
+                      </span>
+                    </div>
+                  )}
+                  {m.citations && m.citations.filter((c) => c.job_id).length > 0 && (
+                    <div className="mt-2.5 pt-2 border-t border-slate-200 flex flex-wrap gap-1.5">
+                      {m.citations.filter((c) => c.job_id).slice(0, 4).map((c) => (
+                        <Link
+                          key={c.id}
+                          to={`/jobs/${encodeURIComponent(c.job_id!)}`}
+                          className="text-xs px-2.5 py-1 rounded-lg bg-white border border-blue-200 text-blue-700 font-medium hover:bg-blue-50"
+                        >
+                          {c.title} →
+                        </Link>
+                      ))}
+                    </div>
+                  )}
                   {m.jobs && m.jobs.length > 0 && (
                     <div className="mt-3 pt-2 border-t border-slate-200 flex flex-wrap gap-1.5">
                       {m.jobs.slice(0, 4).map((j) => (
