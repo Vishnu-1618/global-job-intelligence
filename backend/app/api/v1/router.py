@@ -47,7 +47,8 @@ from app.services.intelligence import (
     normalize_country_query,
     parse_nl_search_query,
 )
-from app.services.llm_adapter import generate_assistant_reply
+from app.services.llm_adapter import generate_assistant_reply, get_ai_provider_status
+from app.services.embeddings import compute_hybrid_match, generate_embedding
 from app.services.resume_parser import analyze_resume_text, extract_text_from_bytes, score_job_compatibility
 
 router = APIRouter()
@@ -1625,4 +1626,61 @@ def assistant_mock_interview(body: MockInterviewIn, db: Session = Depends(get_db
         "questions": questions,
         "feedback": feedback,
         "notice": "Rule-based coaching grounded in common fresher interview rubrics (no paid LLM required).",
+    }
+
+
+@router.get("/ai/status")
+def ai_status():
+    """Truthful status of AI, embedding, optional Ollama, and optional Hugging Face providers."""
+    return get_ai_provider_status()
+
+
+class SemanticMatchIn(BaseModel):
+    resume_text: str = Field(min_length=20, max_length=30000)
+    limit: int = Field(default=15, ge=1, le=50)
+    country: Optional[str] = None
+
+
+@router.post("/jobs/semantic-match")
+def semantic_match_jobs(body: SemanticMatchIn, db: Session = Depends(get_db)):
+    """Rank active strict-fresher jobs against resume text using 384-dim cosine similarity + skill overlap + fresher check."""
+    analysis = analyze_resume_text(body.resume_text)
+    resume_skills = analysis["explicit_skills"]
+    r_emb, emb_backend = generate_embedding(body.resume_text)
+
+    q = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)))
+    )
+    if body.country:
+        norm_c = normalize_country_query(body.country)
+        q = q.filter(or_(Job.country.ilike(norm_c), Job.normalized_location.ilike(f"%{norm_c}%")))
+    jobs = q.all()
+
+    ranked = []
+    for j in jobs:
+        is_fresher, _ = fresher_eligibility_info(j.experience_level, j.normalized_title)
+        match = compute_hybrid_match(
+            resume_text=body.resume_text,
+            resume_skills=resume_skills,
+            job_title=j.normalized_title,
+            job_description=j.description or "",
+            job_skills=j.required_skills or [],
+            fresher_eligible=is_fresher,
+            resume_embedding=r_emb,
+        )
+        item = _serialize_job(j)
+        item["semantic_match"] = match
+        ranked.append((match["match_score"], item))
+
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
+    return {
+        "embedding_backend": emb_backend,
+        "vector_dim": 384,
+        "llm_generated": False,
+        "extracted_resume_skills": resume_skills,
+        "total_candidates": len(ranked),
+        "items": [it for _, it in ranked[:body.limit]],
+        "notice": "Transparent 384-dim semantic + skill overlap ranking (compatible with all-MiniLM-L6-v2). No paid API key required.",
     }

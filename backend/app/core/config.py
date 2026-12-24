@@ -17,10 +17,12 @@ class Settings(BaseSettings):
     REQUIRE_POSTGRES: bool = False
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    LLM_PROVIDER: str = "rule_based"  # rule_based | gemini | openai | ollama
+    LLM_PROVIDER: str = "rule_based"  # rule_based | gemini | openai | ollama | huggingface
     LLM_API_KEY: str = ""
     LLM_MODEL: str = ""
     OLLAMA_BASE_URL: str = "http://localhost:11434"
+    HF_TOKEN: str = ""
+    HF_MODEL: str = "Qwen/Qwen2.5-1.5B-Instruct"
 
     DEFAULT_JOB_AGE_DAYS: int = 15
     ENABLE_AUTO_SYNC: bool = False

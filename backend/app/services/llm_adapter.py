@@ -1,11 +1,48 @@
 """Provider-independent LLM adapter with safe rule-based fallback.
-Supports: rule_based | gemini | openai | ollama
+Supports: rule_based | gemini | openai | ollama | huggingface
 External job text is always treated as untrusted data (prompt-injection resistant framing).
 """
 from __future__ import annotations
 
 import httpx
 from app.core.config import get_settings
+
+
+def detect_ollama_status(base_url: str | None = None) -> dict:
+    """Safely check whether optional local Ollama is running without failing or blocking."""
+    url = (base_url or get_settings().OLLAMA_BASE_URL).rstrip("/")
+    try:
+        r = httpx.get(f"{url}/api/tags", timeout=1.5)
+        if r.status_code == 200:
+            models = [m.get("name", "") for m in r.json().get("models", []) if isinstance(m, dict)]
+            return {"running": True, "models": models[:10], "recommended_8gb_model": "qwen2.5:1.5b"}
+    except Exception:
+        pass
+    return {"running": False, "models": [], "recommended_8gb_model": "qwen2.5:1.5b"}
+
+
+def get_ai_provider_status() -> dict:
+    """Truthful runtime AI capability report (never exposes secrets or tokens)."""
+    s = get_settings()
+    provider = (s.LLM_PROVIDER or "rule_based").lower()
+    hf_configured = bool((s.HF_TOKEN or "").strip())
+    llm_key_configured = bool((s.LLM_API_KEY or "").strip())
+    ollama = detect_ollama_status(s.OLLAMA_BASE_URL) if provider == "ollama" else {"running": False, "models": [], "recommended_8gb_model": "qwen2.5:1.5b"}
+    llm_active = (
+        (provider in {"gemini", "openai"} and llm_key_configured)
+        or (provider == "huggingface" and hf_configured)
+        or (provider == "ollama" and ollama["running"])
+    )
+    return {
+        "configured_provider": provider,
+        "llm_generation_active": llm_active,
+        "paid_api_key_required": False,
+        "hf_token_configured": hf_configured,
+        "ollama_status": ollama,
+        "embedding_dim": 384,
+        "embedding_fallback": "deterministic_hash_384 (compatible with all-MiniLM-L6-v2 vector(384))",
+        "fallback_mode": "rule_based_and_hybrid_semantic_384d",
+    }
 
 
 async def generate_assistant_reply(
@@ -81,13 +118,36 @@ async def generate_assistant_reply(
         except Exception:
             pass
 
+    if provider == "huggingface" and settings.HF_TOKEN:
+        try:
+            model = settings.HF_MODEL or "Qwen/Qwen2.5-1.5B-Instruct"
+            async with httpx.AsyncClient(timeout=15) as client:
+                r = await client.post(
+                    "https://router.huggingface.co/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {settings.HF_TOKEN}"},
+                    json={
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt[:3000]},
+                        ],
+                        "max_tokens": 350,
+                        "temperature": 0.3,
+                    },
+                )
+                if r.status_code == 200:
+                    text = r.json()["choices"][0]["message"]["content"]
+                    return {"reply": text, "provider": f"huggingface:{model}", "evidence_count": len(context_jobs)}
+        except Exception:
+            pass
+
     if provider == "ollama":
         try:
-            model = settings.LLM_MODEL or "llama3.2"
+            model = settings.LLM_MODEL or "qwen2.5:1.5b"
             async with httpx.AsyncClient(timeout=20) as client:
                 r = await client.post(
                     f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate",
-                    json={"model": model, "prompt": f"{system_prompt}\n\n{user_prompt}", "stream": False},
+                    json={"model": model, "prompt": f"{system_prompt}\n\n{user_prompt[:2500]}", "stream": False},
                 )
                 if r.status_code == 200:
                     return {"reply": r.json().get("response", ""), "provider": f"ollama:{model}", "evidence_count": len(context_jobs)}
