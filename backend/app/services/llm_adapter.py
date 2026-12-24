@@ -7,6 +7,8 @@ from __future__ import annotations
 import httpx
 from app.core.config import get_settings
 
+_GROQ_MODEL_CACHE: dict[str, list[str]] = {"models": []}
+
 
 def detect_ollama_status(base_url: str | None = None) -> dict:
     """Safely check whether optional local Ollama is running without failing or blocking."""
@@ -124,22 +126,52 @@ async def generate_assistant_reply(
     if provider == "groq" and settings.GROQ_API_KEY:
         import logging
         _log = logging.getLogger(__name__)
+        headers = {
+            "Authorization": f"Bearer {settings.GROQ_API_KEY.strip()}",
+            "Content-Type": "application/json",
+            "User-Agent": "GlobalJobIQ/1.0",
+        }
         candidates = []
-        primary_model = (settings.GROQ_MODEL or "").strip() or "llama-3.3-70b-versatile"
-        for m in [primary_model, "llama-3.3-70b-versatile", "llama-3.1-8b-instant", "gemma2-9b-it"]:
-            if m and m not in candidates:
-                candidates.append(m)
-        last_err = None
+        primary_model = (settings.GROQ_MODEL or "").strip()
+        if primary_model:
+            candidates.append(primary_model)
+        # Live Groq model auto-discovery (avoids permanent breakage when models are decommissioned)
         async with httpx.AsyncClient(timeout=20) as client:
+            if not _GROQ_MODEL_CACHE["models"]:
+                try:
+                    mr = await client.get("https://api.groq.com/openai/v1/models", headers=headers)
+                    if mr.status_code == 200:
+                        raw_models = [
+                            m.get("id", "")
+                            for m in (mr.json().get("data") or [])
+                            if isinstance(m, dict) and m.get("id")
+                        ]
+                        # Exclude speech/whisper/tts/guard/embed models
+                        skip = ("whisper", "tts", "guard", "embed", "playai", "orpheus", "distil-whisper")
+                        chat_models = [m for m in raw_models if not any(sk in m.lower() for sk in skip)]
+                        # Prefer versatile/llama/qwen/deepseek/gpt-oss models first
+                        chat_models.sort(
+                            key=lambda m: (
+                                0 if ("llama-3" in m.lower() or "llama-4" in m.lower()) else (1 if "qwen" in m.lower() else (2 if "gpt-oss" in m.lower() else 3)),
+                                len(m),
+                            )
+                        )
+                        _GROQ_MODEL_CACHE["models"] = chat_models[:8]
+                except Exception as exc:
+                    _log.warning("Groq model list failed: %s", type(exc).__name__)
+            for m in _GROQ_MODEL_CACHE["models"]:
+                if m not in candidates:
+                    candidates.append(m)
+            for m in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]:
+                if m not in candidates:
+                    candidates.append(m)
+
+            last_err = None
             for model in candidates:
                 try:
                     r = await client.post(
                         "https://api.groq.com/openai/v1/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {settings.GROQ_API_KEY.strip()}",
-                            "Content-Type": "application/json",
-                            "User-Agent": "GlobalJobIQ/1.0",
-                        },
+                        headers=headers,
                         json={
                             "model": model,
                             "messages": [
@@ -153,14 +185,12 @@ async def generate_assistant_reply(
                     if r.status_code == 200:
                         text = r.json()["choices"][0]["message"]["content"]
                         return {"reply": text, "provider": f"groq:{model}", "evidence_count": len(context_jobs)}
-                    # Do NOT expose key or full body; record only HTTP status + error code/message snippet
                     try:
                         err_obj = r.json().get("error", {})
                         last_err = f"http_{r.status_code}:{err_obj.get('code') or err_obj.get('type') or str(err_obj.get('message',''))[:100]}"
                     except Exception:
                         last_err = f"http_{r.status_code}"
                     _log.warning("Groq model %s failed: %s", model, last_err)
-                    # Stop trying fallback models on invalid API key (401) or rate limit (429)
                     if r.status_code in (401, 403, 429):
                         break
                 except Exception as exc:
