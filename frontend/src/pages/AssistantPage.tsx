@@ -95,10 +95,11 @@ export default function AssistantPage() {
         } catch {
           resumeText = undefined;
         }
+        const recentHistory = messages.slice(-4).map((m) => ({ role: m.role, text: m.text.slice(0, 400) }));
         const r = await fetch(`${API_BASE}/rag/ask`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question: q, resume_text: resumeText, top_k: 5 }),
+          body: JSON.stringify({ question: q, resume_text: resumeText, history: recentHistory, top_k: 5 }),
         });
         if (r.ok) {
           const data = await r.json();

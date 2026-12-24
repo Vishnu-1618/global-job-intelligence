@@ -2070,6 +2070,7 @@ class RagAskIn(BaseModel):
     resume_text: Optional[str] = Field(default=None, max_length=20000)
     country: Optional[str] = None
     top_k: int = Field(default=6, ge=1, le=12)
+    history: list[dict] = Field(default_factory=list)
 
 
 @router.post("/rag/ask")
@@ -2087,11 +2088,11 @@ async def rag_ask(
     if body.country:
         norm_c = normalize_country_query(body.country)
         q = q.filter(or_(Job.country.ilike(norm_c), Job.normalized_location.ilike(f"%{norm_c}%")))
-    jobs = q.order_by(Job.posting_date.desc().nullslast()).limit(100).all()
+    jobs = q.order_by(Job.posting_date.desc().nullslast()).limit(150).all()
     job_dicts = [_serialize_job(j) for j in jobs]
 
     resume_skills = _get_active_resume_skills(db, user)
     if body.resume_text and len(body.resume_text.strip()) >= 15:
         resume_skills = list(dict.fromkeys(resume_skills + analyze_resume_text(body.resume_text)["explicit_skills"]))
 
-    return await run_rag_query(body.question, job_dicts, resume_skills=resume_skills or None, top_k=body.top_k)
+    return await run_rag_query(body.question, job_dicts, resume_skills=resume_skills or None, top_k=body.top_k, history=body.history[-4:])

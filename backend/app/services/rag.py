@@ -132,12 +132,13 @@ async def run_rag_query(
     job_dicts: list[dict],
     resume_skills: Optional[list[str]] = None,
     top_k: int = 6,
+    history: Optional[list[dict]] = None,
 ) -> dict:
     """Execute end-to-end grounded RAG query with honest LLM & embedding disclosures."""
     top_chunks, emb_backend, is_semantic = retrieve_top_chunks(question, job_dicts, resume_skills, top_k=top_k)
-    context_jobs = [c["_job"] for c in top_chunks if c.get("_job")]
+    context_jobs = [c["_job"] for c in top_chunks if c.get("_job") and c.get("score", 0) >= 0.16]
 
-    llm_res = await generate_assistant_reply(question, context_jobs, resume_skills=resume_skills)
+    llm_res = await generate_assistant_reply(question, context_jobs, resume_skills=resume_skills, history=history)
     provider = llm_res.get("provider") or "rule_based_fallback"
     llm_generated = provider != "rule_based_fallback"
 
@@ -157,6 +158,7 @@ async def run_rag_query(
         "question": question,
         "answer": llm_res["reply"],
         "provider": provider,
+        "cached": bool(llm_res.get("cached")),
         "fallback_reason": llm_res.get("fallback_reason"),
         "llm_generated": llm_generated,
         "embedding_backend": emb_backend,
