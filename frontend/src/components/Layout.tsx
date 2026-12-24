@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   FileText,
   Globe2,
+  GraduationCap,
   LayoutDashboard,
   Menu,
   Search,
@@ -26,6 +27,7 @@ const NAV_ITEMS = [
   { to: '/applications', label: 'Application Tracker', icon: ClipboardCheck },
   { to: '/assistant', label: 'AI Career Assistant', icon: Bot },
   { to: '/resume', label: 'Resume Intelligence', icon: FileText },
+  { to: '/roadmap', label: 'Roadmap & Interview', icon: GraduationCap },
   { to: '/notifications', label: 'Notifications', icon: Bell },
   { to: '/settings', label: 'Sources & Settings', icon: Settings },
 ];
@@ -60,7 +62,7 @@ export default function Layout() {
                 Global<span className="gradient-brand-text">JobIQ</span>
               </div>
               <div className="text-[10px] font-medium text-slate-500 tracking-wide uppercase">
-                Career Intelligence
+                Fresher AI Intelligence
               </div>
             </div>
           </NavLink>

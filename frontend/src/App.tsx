@@ -8,6 +8,7 @@ import JobDetailPage from './pages/JobDetailPage';
 import JobsPage from './pages/JobsPage';
 import { NotificationsPage, SettingsPage } from './pages/NotificationsAndSettingsPages';
 import ResumePage from './pages/ResumePage';
+import RoadmapPage from './pages/RoadmapPage';
 import { ApplicationsPage, SavedJobsPage } from './pages/SavedAndTrackerPages';
 
 export default function App() {
@@ -24,6 +25,7 @@ export default function App() {
           <Route path="/applications" element={<ApplicationsPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/resume" element={<ResumePage />} />
+          <Route path="/roadmap" element={<RoadmapPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

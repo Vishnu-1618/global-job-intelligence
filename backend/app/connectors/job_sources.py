@@ -25,6 +25,7 @@ from app.services.intelligence import (
     classify_category,
     classify_experience,
     duplicate_similarity,
+    evaluate_fresher_eligibility,
     evaluate_verification,
     extract_international_evidence,
     extract_skills,
@@ -746,12 +747,22 @@ FETCHERS = {
 
 
 def upsert_raw_listing(db: Session, raw: dict) -> str:
-    """Persist a single raw listing with deduplication & full source-record preservation.
-    Returns: 'created' | 'consolidated' | 'updated'
+    """STRICT FRESHER-ONLY PRE-INSERTION PIPELINE.
+    Rejects experienced/ambiguous jobs BEFORE writing to jobs, companies, or source_records.
+    Returns: 'created' | 'consolidated' | 'updated' | 'rejected_experienced' | 'rejected_unclear'
     """
     source_name = raw["source_name"]
     ext_id = raw["external_job_id"]
     now = datetime.now(timezone.utc)
+
+    clean_desc = strip_html(raw.get("description"))
+    title = (raw.get("title") or "Untitled Role").strip()
+    emp_type = (raw.get("employment_type") or "FULL_TIME").upper()
+
+    # MANDATORY PRE-INSERTION ELIGIBILITY GATE
+    accepted, elig_category, _elig_reason = evaluate_fresher_eligibility(title, clean_desc, emp_type)
+    if not accepted:
+        return "rejected_unclear" if elig_category == "ELIGIBILITY_UNCLEAR" else "rejected_experienced"
 
     existing_src = db.query(JobSourceRecord).filter_by(source_name=source_name, external_job_id=ext_id).first()
     if existing_src:
@@ -772,8 +783,6 @@ def upsert_raw_listing(db: Session, raw: dict) -> str:
         db.add(company)
         db.flush()
 
-    clean_desc = strip_html(raw.get("description"))
-    title = (raw.get("title") or "Untitled Role").strip()
     title_key = normalize_key(title)
     loc = (raw.get("location") or "Remote / Global").strip()
     country, city = infer_country(loc, bool(raw.get("remote")))
@@ -810,7 +819,7 @@ def upsert_raw_listing(db: Session, raw: dict) -> str:
     verif = evaluate_verification(title, clean_desc, comp_name, source_name, raw.get("url") or "", posted_at)
     skills = extract_skills(f"{title}\n{clean_desc}")
     category = classify_category(title, raw.get("raw_category") or "")
-    exp = classify_experience(title, clean_desc)
+    exp = elig_category
     work_mode = "REMOTE" if raw.get("remote") or "remote" in loc.lower() else ("HYBRID" if "hybrid" in loc.lower() else "ONSITE")
 
     job = Job(
@@ -899,7 +908,7 @@ async def sync_all_sources(db: Session, limit_per_source: int = 35, only_source:
         db.commit()
         try:
             items = await fetcher(limit=limit_per_source)
-            created = consolidated = 0
+            created = consolidated = rejected_exp = rejected_unclear = 0
             for raw in items:
                 if not raw.get("url"):
                     continue
@@ -908,11 +917,16 @@ async def sync_all_sources(db: Session, limit_per_source: int = 35, only_source:
                     created += 1
                 elif outcome == "consolidated":
                     consolidated += 1
+                elif outcome == "rejected_experienced":
+                    rejected_exp += 1
+                elif outcome == "rejected_unclear":
+                    rejected_unclear += 1
             now = datetime.now(timezone.utc)
             run.status = "COMPLETED"
             run.fetched_count = len(items)
             run.created_count = created
             run.consolidated_count = consolidated
+            run.error_message = f"Rejected experienced={rejected_exp}, unclear={rejected_unclear}" if (rejected_exp or rejected_unclear) else None
             run.completed_at = now
             conn.status = "ACTIVE"
             conn.last_successful_collection = now
@@ -922,6 +936,7 @@ async def sync_all_sources(db: Session, limit_per_source: int = 35, only_source:
             results.append({
                 "source": conn.name, "status": "COMPLETED",
                 "fetched": len(items), "created": created, "consolidated": consolidated,
+                "rejected_experienced": rejected_exp, "rejected_unclear": rejected_unclear,
             })
         except Exception as exc:
             db.rollback()

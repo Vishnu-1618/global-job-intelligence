@@ -258,71 +258,113 @@ def classify_category(title: str, raw_category: str = "") -> str:
     return "General"
 
 
-def classify_experience(title: str, description: str = "") -> str:
-    """Evidence-based granular experience classification. Never labels 3-5+ yr roles as fresher."""
-    tlow = (title or "").lower()
-    dlow = f"{tlow} {(description or '')[:1200].lower()}"
+FRESHER_ACCEPTED_CATEGORIES = {
+    "FRESHER_ELIGIBLE",
+    "INTERNSHIP",
+    "GRADUATE_PROGRAMME",
+    "GRADUATE_TRAINEE",
+    "ENTRY_LEVEL_CONFIRMED",
+}
 
-    # Check explicit higher experience first in title/description to avoid false fresher labels
-    if re.search(r"\b(staff|principal|director|vp\b|vice president|head of|distinguished)\b", tlow):
-        return "5_PLUS_YEARS"
-    if re.search(r"\b(senior|sr\.?|lead)\b", tlow):
-        return "3_5_YEARS" if re.search(r"\b(3|4)\s*[-–to]+\s*5\s*\+?\s*years?\b", dlow) else "5_PLUS_YEARS"
-
-    # Explicit fresher / intern / graduate indicators
-    if re.search(r"\b(intern|internship|co-op|werkstudent|summer analyst)\b", tlow):
-        return "INTERNSHIP"
-    if re.search(r"\b(graduate trainee|management trainee|campus hire|new grad|graduate engineer|apprentice)\b", dlow):
-        return "GRADUATE_TRAINEE"
-    if re.search(r"\b(fresher|no experience|fresh graduate|0\s*[-–to]+\s*0\s*years?)\b", dlow):
-        return "FRESHER"
-    if re.search(r"\b(0\s*[-–to]+\s*1\s*years?|up to 1 year|less than 1 year)\b", dlow):
-        return "0_1_YEARS"
-    if re.search(r"\b(junior|jr\.?|entry[\s-]level|associate)\b", tlow):
-        return "ENTRY_LEVEL"
-    if re.search(r"\b(1\s*[-–to]+\s*2\s*years?|1\+\s*years?)\b", dlow):
-        return "1_2_YEARS"
-    if re.search(r"\b(2\s*[-–to]+\s*3\s*years?|2\+\s*years?)\b", dlow):
-        return "2_3_YEARS"
-    if re.search(r"\b(3\s*[-–to]+\s*5\s*years?|3\+\s*years?|4\+\s*years?)\b", dlow):
-        return "3_5_YEARS"
-    if re.search(r"\b([5-9]|1[0-5])\+\s*years?\b", dlow):
-        return "5_PLUS_YEARS"
-    return "2_3_YEARS"
-
-
-FRESHER_LEVELS = {"FRESHER", "INTERNSHIP", "GRADUATE_TRAINEE", "ENTRY_LEVEL", "0_1_YEARS"}
+FRESHER_LEVELS = FRESHER_ACCEPTED_CATEGORIES | {"FRESHER", "GRADUATE_TRAINEE", "ENTRY_LEVEL", "0_1_YEARS"}
 
 EXPERIENCE_LABELS = {
-    "FRESHER": "Fresher / No Experience",
+    "FRESHER_ELIGIBLE": "Fresher Eligible",
     "INTERNSHIP": "Internship",
-    "GRADUATE_TRAINEE": "Graduate / Trainee",
-    "ENTRY_LEVEL": "Entry Level",
-    "0_1_YEARS": "0–1 Years",
-    "1_2_YEARS": "1–2 Years",
-    "2_3_YEARS": "2–3 Years",
-    "3_5_YEARS": "3–5 Years",
-    "5_PLUS_YEARS": "5+ Years",
-    "INTERN_OR_ENTRY": "Entry / Intern",
-    "ENTRY": "Entry Level",
-    "MID": "2–3 Years",
-    "SENIOR": "3–5 Years",
-    "LEAD": "5+ Years",
+    "GRADUATE_PROGRAMME": "Graduate Programme",
+    "GRADUATE_TRAINEE": "Graduate Trainee",
+    "ENTRY_LEVEL_CONFIRMED": "Entry Level - Fresher Confirmed",
+    "ENTRY_LEVEL_EXPERIENCE_REQUIRED": "Entry Level - Experience Required",
+    "EXPERIENCED": "Experienced",
+    "ELIGIBILITY_UNCLEAR": "Eligibility Unclear",
+    "FRESHER": "Fresher Eligible",
+    "ENTRY_LEVEL": "Entry Level - Fresher Confirmed",
+    "0_1_YEARS": "Entry Level - Fresher Confirmed",
+    "1_2_YEARS": "Entry Level - Experience Required",
+    "2_3_YEARS": "Experienced",
+    "3_5_YEARS": "Experienced",
+    "5_PLUS_YEARS": "Experienced",
+    "INTERN_OR_ENTRY": "Entry Level - Fresher Confirmed",
+    "ENTRY": "Entry Level - Fresher Confirmed",
+    "MID": "Experienced",
+    "SENIOR": "Experienced",
+    "LEAD": "Experienced",
 }
+
+
+def evaluate_fresher_eligibility(title: str, description: str = "", employment_type: str = "") -> tuple[bool, str, str]:
+    tlow = (title or "").lower()
+    dlow = (description or "").lower()
+    emp = (employment_type or "").upper()
+    blob = f"{tlow}\n{dlow[:4000]}"
+
+    if re.search(r"\b(senior|sr\.?|staff|principal|lead|director|vp\b|vice president|head of|architect|distinguished|chief|manager|fellow)\b", tlow):
+        if not re.search(r"\b(management trainee|graduate trainee|intern|internship)\b", tlow):
+            return (False, "EXPERIENCED", "Title indicates a senior/experienced/leadership role.")
+
+    has_mandatory_2plus = False
+    for m in re.finditer(r"\b(?:at least|minimum|min\.?|requires?|required)?\s*([2-9]|1[0-5])\s*(\+|[-\u2013to]+\s*\d+)?\s*years?\b", dlow[:4000]):
+        ctx = dlow[max(0, m.start() - 20):min(len(dlow), m.end() + 30)]
+        if re.search(r"\b0\s*[-\u2013to]+\s*2\b|degree|bachelor|master|program|ago|founded", ctx):
+            continue
+        if "experience" in ctx or "+" in m.group(0):
+            has_mandatory_2plus = True
+            break
+
+    if re.search(r"\b(intern|internship|co-op|co op|werkstudent|summer analyst|student researcher|research intern)\b", tlow) or "INTERN" in emp:
+        if has_mandatory_2plus:
+            return (False, "ENTRY_LEVEL_EXPERIENCE_REQUIRED", "Internship title but description requires 2+ years of experience.")
+        return (True, "INTERNSHIP", "Genuine internship / student / co-op opportunity.")
+
+    if re.search(r"\b(graduate program|graduate programme|new grad|new college grad|university grad|campus hire|early career|emerging talent|apprentice|apprenticeship)\b", tlow):
+        if has_mandatory_2plus:
+            return (False, "ENTRY_LEVEL_EXPERIENCE_REQUIRED", "Graduate title but description requires 2+ years of experience.")
+        return (True, "GRADUATE_PROGRAMME", "Explicit graduate / new-grad / apprenticeship programme.")
+
+    if re.search(r"\b(graduate trainee|management trainee|trainee|engineer trainee|developer trainee)\b", tlow):
+        if has_mandatory_2plus:
+            return (False, "ENTRY_LEVEL_EXPERIENCE_REQUIRED", "Trainee title but description requires 2+ years of experience.")
+        return (True, "GRADUATE_TRAINEE", "Explicit trainee role designed for recent graduates.")
+
+    if re.search(r"\b(fresher|freshers|no experience|zero experience|fresh graduate|fresh graduates welcome|recent graduate)\b", blob):
+        if has_mandatory_2plus:
+            return (False, "ENTRY_LEVEL_EXPERIENCE_REQUIRED", "Mentions fresher but also lists mandatory 2+ years experience.")
+        return (True, "FRESHER_ELIGIBLE", "Explicitly states fresher / no-experience / fresh-graduate eligibility.")
+
+    explicit_0_1 = bool(re.search(r"\b(0\s*[-\u2013to]+\s*1\s*years?|0\s*[-\u2013to]+\s*2\s*years?|up to 1 year|less than 1 year)\b", dlow[:4000]))
+    entry_title = bool(re.search(r"\b(junior|jr\.?|entry[\s-]level|associate|l1\b|level 1|graduate)\b", tlow))
+
+    if explicit_0_1:
+        if has_mandatory_2plus:
+            return (False, "ENTRY_LEVEL_EXPERIENCE_REQUIRED", "Mentions 0-1/0-2 years but also cites mandatory 2+ years.")
+        return (True, "ENTRY_LEVEL_CONFIRMED", "States 0-1 / 0-2 years experience range without conflicting senior requirements.")
+
+    if has_mandatory_2plus:
+        if entry_title:
+            return (False, "ENTRY_LEVEL_EXPERIENCE_REQUIRED", "Junior/Entry title, but description requires 2+ years of experience.")
+        return (False, "EXPERIENCED", "Description requires 2+ years of mandatory professional experience.")
+
+    if entry_title:
+        if re.search(r"\b(1\+\s*years?|minimum 1 year|at least 1 year)\b", dlow[:4000]):
+            return (False, "ENTRY_LEVEL_EXPERIENCE_REQUIRED", "Junior/Entry title, but description requires 1+ year of experience.")
+        if re.search(r"\b(b\.?tech|b\.?e\.?|bachelor|computer science|recent grad|entry[\s-]level|junior|jr\.?)\b", blob):
+            return (True, "ENTRY_LEVEL_CONFIRMED", "Entry-level / junior title with compatible cues and no 2+ year requirement.")
+        return (False, "ELIGIBILITY_UNCLEAR", "Junior/Associate title without explicit fresher confirmation.")
+
+    return (False, "ELIGIBILITY_UNCLEAR", "No explicit fresher, internship, graduate, or 0-1 year eligibility evidence found.")
+
+
+def classify_experience(title: str, description: str = "") -> str:
+    _, category, _ = evaluate_fresher_eligibility(title, description)
+    return category
 
 
 def fresher_eligibility_info(exp_level: str, title: str = "") -> tuple[bool, str | None]:
     lvl = (exp_level or "").upper()
-    if lvl in {"FRESHER", "INTERN_OR_ENTRY"}:
-        return (True, "Explicitly mentions fresher / no-experience eligibility.")
-    if lvl == "INTERNSHIP":
-        return (True, "Title indicates an internship / student opportunity.")
-    if lvl == "GRADUATE_TRAINEE":
-        return (True, "Title indicates a graduate / trainee / new-grad program.")
-    if lvl in {"ENTRY_LEVEL", "ENTRY"}:
-        return (True, f"Classified as entry-level / junior ({title[:40]}).")
-    if lvl == "0_1_YEARS":
-        return (True, "Listing mentions 0–1 years experience requirement.")
+    if lvl in FRESHER_ACCEPTED_CATEGORIES:
+        return (True, EXPERIENCE_LABELS.get(lvl, "Fresher Eligible"))
+    if lvl in {"FRESHER", "INTERN_OR_ENTRY", "ENTRY_LEVEL", "ENTRY", "0_1_YEARS"}:
+        return (True, f"Classified as {EXPERIENCE_LABELS.get(lvl, lvl)} ({title[:40]}).")
     return (False, None)
 
 

@@ -35,10 +35,12 @@ from app.models.entities import (
 )
 from app.services.intelligence import (
     EXPERIENCE_LABELS,
+    FRESHER_ACCEPTED_CATEGORIES,
     FRESHER_LEVELS,
     classify_category,
     classify_experience,
     detect_listing_language,
+    evaluate_fresher_eligibility,
     evaluate_verification,
     fresher_eligibility_info,
     infer_country,
@@ -406,7 +408,7 @@ def list_jobs(
     query = (
         db.query(Job)
         .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
-        .filter(Job.availability_status == "ACTIVE")
+        .filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)))
     )
 
     if q:
@@ -452,10 +454,13 @@ def list_jobs(
         query = query.filter(Job.work_arrangement == work_arrangement.upper())
     if employment_type:
         query = query.filter(Job.employment_type.ilike(f"%{employment_type.strip()}%"))
+    # STRICT FRESHER-ONLY DEFAULT: exclude experienced & unclear jobs from all normal user feeds
     if experience_level:
         query = query.filter(Job.experience_level.ilike(f"%{experience_level.strip()}%"))
+    else:
+        query = query.filter(Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)))
     if fresher_only:
-        query = query.filter(Job.experience_level.in_(list(FRESHER_LEVELS | {"INTERN_OR_ENTRY", "ENTRY"})))
+        query = query.filter(Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)))
     if salary_disclosed:
         query = query.join(SalaryRecord, SalaryRecord.job_id == Job.id)
     if source:
@@ -1217,6 +1222,38 @@ def delete_my_account(user: User = Depends(get_current_user), db: Session = Depe
     return {"deleted": True}
 
 
+@router.post("/admin/enforce-fresher-only")
+def enforce_fresher_only(db: Session = Depends(get_db)):
+    """Safely remove unreferenced experienced/unclear jobs while preserving all user-saved/applied records."""
+    protected_ids = {r.job_id for r in db.query(SavedJob.job_id).all()} | {r.job_id for r in db.query(Application.job_id).all()}
+    jobs = db.query(Job).all()
+    before_total = len(jobs)
+    kept = removed_exp = removed_unclear = protected = 0
+    for j in jobs:
+        accepted, cat, _reason = evaluate_fresher_eligibility(j.normalized_title, j.description, j.employment_type)
+        if accepted:
+            j.experience_level = cat
+            kept += 1
+        elif j.id in protected_ids:
+            j.experience_level = cat
+            protected += 1
+        else:
+            db.delete(j)
+            if cat == "ELIGIBILITY_UNCLEAR":
+                removed_unclear += 1
+            else:
+                removed_exp += 1
+    db.commit()
+    return {
+        "before_total": before_total,
+        "kept_fresher_jobs": kept,
+        "removed_experienced": removed_exp,
+        "removed_unclear": removed_unclear,
+        "protected_user_references": protected,
+        "after_total": kept + protected,
+    }
+
+
 @router.get("/admin/overview")
 def admin_overview(db: Session = Depends(get_db)):
     ensure_connectors_seeded(db)
@@ -1233,6 +1270,38 @@ def admin_overview(db: Session = Depends(get_db)):
             {"connector": r.connector_name, "status": r.status, "fetched": r.fetched_count, "created": r.created_count, "error": r.error_message}
             for r in runs
         ],
+    }
+
+
+@router.get("/roadmap/fresher")
+def fresher_career_roadmap(target_role: str = Query(default="Python / AI Fresher"), db: Session = Depends(get_db)):
+    """Real market-demand-grounded fresher career roadmap & beginner interview questions."""
+    rows = db.query(Job.required_skills).filter(
+        Job.availability_status == "ACTIVE",
+        Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)),
+    ).all()
+    counts: dict[str, int] = {}
+    for (skills,) in rows:
+        if isinstance(skills, list):
+            for s in skills:
+                counts[s] = counts.get(s, 0) + 1
+    top_skills = [{"skill": k, "demand_count": v} for k, v in sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:10]]
+    return {
+        "target_role": target_role,
+        "fresher_jobs_analyzed": len(rows),
+        "top_demanded_fresher_skills": top_skills,
+        "phases": [
+            {"phase": "Phase 1 — Core Foundations (Weeks 1–3)", "focus": "Python, SQL, Git, Data Structures & Problem Solving", "deliverable": "20+ solved array/string/SQL problems + clean GitHub profile."},
+            {"phase": "Phase 2 — Practical Build (Weeks 4–7)", "focus": "FastAPI/REST APIs, React basics, PostgreSQL, Docker basics", "deliverable": "1 deployed full-stack project with README and live demo URL."},
+            {"phase": "Phase 3 — AI & Portfolio (Weeks 8–10)", "focus": "LLM APIs, RAG retrieval, embeddings, prompt safety", "deliverable": "1 evidence-backed AI portfolio project (like GlobalJobIQ)."},
+            {"phase": "Phase 4 — Interview & Applications (Weeks 11–12)", "focus": "STAR HR stories, project walkthroughs, targeted fresher applications", "deliverable": "Apply daily to confirmed Fresher/Internship roles in Tamil Nadu & India."},
+        ],
+        "interview_tracks": {
+            "Python": ["Explain list vs tuple vs set and when to use each.", "What are decorators and generators in Python?", "How do you handle exceptions and async I/O?"],
+            "SQL": ["Explain INNER JOIN vs LEFT JOIN with an example.", "What is an index and when does it hurt writes?", "How do you find duplicate rows in a table?"],
+            "AI / ML / LLM": ["What is Retrieval-Augmented Generation (RAG) and why reduce hallucinations?", "Explain precision vs recall with a spam-detection example.", "What are embeddings and cosine similarity?"],
+            "HR / Fresher": ["Walk me through your final-year / portfolio project.", "Tell me about a bug that challenged you and how you fixed it.", "Why are you excited to start your career with us?"],
+        },
     }
 
 
