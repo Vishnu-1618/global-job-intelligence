@@ -18,6 +18,17 @@ jobs:
           python-version: "3.12"
       - name: Install minimal worker dependencies
         run: python -m pip install --quiet httpx pydantic pydantic-settings sqlalchemy
+      - name: Probe NAPS API connectivity from runner
+        run: |
+          python -c "
+          import httpx
+          try:
+              r = httpx.get('https://api.apprenticeshipindia.gov.in/opportunities/search?page=1&page_size=5&sector_id=5c4065aec8eeab70b57e8495', timeout=20, headers={'User-Agent':'GlobalJobIntelligence/1.0'})
+              total = r.json().get('meta', {}).get('total') if r.status_code == 200 else None
+              print(f'NAPS_PROBE http={r.status_code} total={total}')
+          except Exception as e:
+              print(f'NAPS_PROBE err={type(e).__name__}: {str(e)[:120]}')
+          "
       - name: Run NAPS IT-ITeS ingestion worker
         env:
           BACKEND_URL: ${{ vars.BACKEND_URL }}
