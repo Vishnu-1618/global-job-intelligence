@@ -329,39 +329,61 @@ async def fetch_himalayas(limit: int = 30) -> list[dict]:
         return out
 
 
-async def fetch_greenhouse(limit: int = 35) -> list[dict]:
-    """Official public Greenhouse career boards (Stripe & GitLab — verified employer listings)."""
-    boards = [("stripe", "Stripe"), ("gitlab", "GitLab")]
+FRESHER_TITLE_RE = None
+
+
+def _is_fresher_candidate_title(title: str, location: str = "") -> bool:
+    import re
+    global FRESHER_TITLE_RE
+    if FRESHER_TITLE_RE is None:
+        FRESHER_TITLE_RE = re.compile(
+            r"\b(intern|internship|co-op|co op|new grad|new college grad|university grad|"
+            r"graduate|trainee|fresher|apprentice|apprenticeship|campus|early career|"
+            r"emerging talent|entry[\s-]level|junior|jr\.?|student|werkstudent|summer analyst)\b",
+            re.IGNORECASE,
+        )
+    return bool(FRESHER_TITLE_RE.search(title or ""))
+
+
+async def fetch_greenhouse(limit: int = 180) -> list[dict]:
+    """Official public Greenhouse career boards — scans FULL boards strictly for fresher/intern/new-grad roles."""
+    boards = [
+        ("stripe", "Stripe"), ("robinhood", "Robinhood"), ("databricks", "Databricks"),
+        ("pinterest", "Pinterest"), ("lyft", "Lyft"), ("coinbase", "Coinbase"),
+        ("airbnb", "Airbnb"), ("cloudflare", "Cloudflare"), ("mongodb", "MongoDB"),
+        ("figma", "Figma"), ("duolingo", "Duolingo"), ("datadog", "Datadog"),
+        ("scaleai", "Scale AI"), ("asana", "Asana"), ("instacart", "Instacart"),
+        ("gitlab", "GitLab"), ("okta", "Okta"), ("twilio", "Twilio"),
+        ("elastic", "Elastic"), ("anthropic", "Anthropic"),
+    ]
     out: list[dict] = []
-    per_board = max(10, limit // len(boards))
-    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+    async with httpx.AsyncClient(timeout=12, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
         for slug, comp_name in boards:
+            if len(out) >= limit:
+                break
             try:
                 r = await client.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")
                 if r.status_code != 200:
                     continue
                 jobs = r.json().get("jobs", [])
-                # Prioritize India + target international countries first
-                preferred = [
-                    j for j in jobs
-                    if any(k in ((j.get("location") or {}).get("name") or "").lower()
-                           for k in ("india", "bengaluru", "bangalore", "chennai", "hyderabad", "mumbai", "pune", "delhi",
-                                     "singapore", "ireland", "dublin", "uk", "london", "canada", "toronto", "germany", "australia"))
-                ]
-                selected = (preferred + [j for j in jobs if j not in preferred])[:per_board]
-                for it in selected:
+                for it in jobs:
+                    if len(out) >= limit:
+                        break
+                    title = it.get("title") or ""
+                    if not _is_fresher_candidate_title(title):
+                        continue
                     loc_name = (it.get("location") or {}).get("name") or "Global"
                     out.append({
                         "source_name": "Greenhouse",
                         "external_job_id": f"{slug}:{it.get('id')}",
-                        "title": it.get("title") or "Untitled Role",
+                        "title": title,
                         "company": comp_name,
                         "company_logo": None,
                         "location": loc_name,
                         "remote": "remote" in loc_name.lower(),
-                        "employment_type": "FULL_TIME",
+                        "employment_type": "INTERNSHIP" if "intern" in title.lower() else "FULL_TIME",
                         "raw_category": ", ".join(d.get("name", "") for d in (it.get("departments") or [])[:2] if isinstance(d, dict)),
-                        "description": f"Official {comp_name} career opening in {loc_name}. View full requirements and apply directly on {comp_name}'s official Greenhouse career page.",
+                        "description": f"Official {comp_name} fresher/early-career opening ({loc_name}). View full qualifications and apply directly on {comp_name}'s official Greenhouse career page.",
                         "raw_salary": None,
                         "url": it.get("absolute_url") or "",
                         "posted_at": _parse_dt(it.get("updated_at")),
@@ -483,29 +505,25 @@ async def fetch_ashby(limit: int = 50) -> list[dict]:
                 if r.status_code != 200:
                     continue
                 jobs = r.json().get("jobs", [])
-                priority = [
-                    j for j in jobs
-                    if any(k in f"{j.get('title','')} {j.get('location','')}".lower()
-                           for k in ("india", "bengaluru", "bangalore", "chennai", "hyderabad", "mumbai",
-                                     "intern", "new grad", "graduate", "junior", "entry", "associate", "fresher"))
-                ]
-                selected = (priority + [j for j in jobs if j not in priority])[:per_board]
-                for it in selected:
+                for it in jobs:
                     if len(out) >= limit:
                         break
+                    title = it.get("title") or ""
+                    if not _is_fresher_candidate_title(title):
+                        continue
                     loc_name = it.get("location") or ("Remote" if it.get("isRemote") else "Global")
                     url = it.get("jobUrl") or it.get("applyUrl") or ""
                     out.append({
                         "source_name": "Ashby",
                         "external_job_id": f"{slug}:{it.get('id') or url}",
-                        "title": it.get("title") or "Untitled Role",
+                        "title": title,
                         "company": comp_name,
                         "company_logo": None,
                         "location": loc_name,
                         "remote": bool(it.get("isRemote")) or "remote" in loc_name.lower(),
-                        "employment_type": (it.get("employmentType") or "FULL_TIME").upper().replace(" ", "_"),
+                        "employment_type": "INTERNSHIP" if "intern" in title.lower() else (it.get("employmentType") or "FULL_TIME").upper().replace(" ", "_"),
                         "raw_category": it.get("department") or it.get("team") or "",
-                        "description": it.get("descriptionPlain") or f"Official {comp_name} career opening ({loc_name}). View full details and apply directly on {comp_name}'s official Ashby career page.",
+                        "description": (it.get("descriptionPlain") or f"Official {comp_name} early-career opening ({loc_name}).")[:4000],
                         "raw_salary": None,
                         "url": url,
                         "posted_at": _parse_dt(it.get("publishedAt")),
@@ -530,29 +548,26 @@ async def fetch_lever(limit: int = 35) -> list[dict]:
                 if r.status_code != 200 or not isinstance(r.json(), list):
                     continue
                 jobs = r.json()
-                priority = [
-                    j for j in jobs
-                    if any(k in f"{j.get('text','')} {(j.get('categories') or {}).get('location','')}".lower()
-                           for k in ("intern", "new grad", "graduate", "junior", "entry", "india", "fresher"))
-                ]
-                selected = (priority + [j for j in jobs if j not in priority])[:per_board]
-                for it in selected:
+                for it in jobs:
                     if len(out) >= limit:
                         break
+                    title = it.get("text") or ""
+                    if not _is_fresher_candidate_title(title):
+                        continue
                     cats = it.get("categories") or {}
                     loc_name = cats.get("location") or "Global"
                     url = it.get("hostedUrl") or it.get("applyUrl") or ""
                     out.append({
                         "source_name": "Lever",
                         "external_job_id": f"{slug}:{it.get('id') or url}",
-                        "title": it.get("text") or "Untitled Role",
+                        "title": title,
                         "company": comp_name,
                         "company_logo": None,
                         "location": loc_name,
                         "remote": "remote" in loc_name.lower() or str(it.get("workplaceType", "")).lower() == "remote",
-                        "employment_type": (cats.get("commitment") or "FULL_TIME").upper().replace("-", "_").replace(" ", "_"),
+                        "employment_type": "INTERNSHIP" if "intern" in title.lower() else (cats.get("commitment") or "FULL_TIME").upper().replace("-", "_").replace(" ", "_"),
                         "raw_category": cats.get("team") or cats.get("department") or "",
-                        "description": (it.get("descriptionPlain") or f"Official {comp_name} opening ({loc_name}).")[:4000],
+                        "description": (it.get("descriptionPlain") or f"Official {comp_name} early-career opening ({loc_name}).")[:4000],
                         "raw_salary": None,
                         "url": url,
                         "posted_at": _parse_dt((it.get("createdAt") or 0) / 1000) if it.get("createdAt") else None,
@@ -581,16 +596,18 @@ async def fetch_smartrecruiters(limit: int = 50) -> list[dict]:
             if len(out) >= limit:
                 break
             try:
-                r = await client.get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=in&limit=40")
+                r = await client.get(f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=in&limit=100")
                 if r.status_code != 200:
                     continue
                 jobs = r.json().get("content", [])
-                # Sort Tamil Nadu + Fresher roles first
+                jobs = [
+                    j for j in jobs
+                    if _is_fresher_candidate_title(str(j.get("name", "")))
+                    or "entry" in str((j.get("experienceLevel") or {}).get("label", "")).lower()
+                    or "intern" in str((j.get("typeOfEmployment") or {}).get("label", "")).lower()
+                ]
                 jobs.sort(
-                    key=lambda j: (
-                        1 if any(k in str((j.get("location") or {}).get("city", "")).lower() for k in tn_tokens) else 0,
-                        1 if any(k in str(j.get("name", "")).lower() for k in fresher_tokens) else 0,
-                    ),
+                    key=lambda j: 1 if any(k in str((j.get("location") or {}).get("city", "")).lower() for k in tn_tokens) else 0,
                     reverse=True,
                 )
                 for it in jobs[:per_board]:

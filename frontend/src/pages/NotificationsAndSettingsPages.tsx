@@ -61,19 +61,76 @@ export function NotificationsPage() {
 
 export function SettingsPage() {
   const [sources, setSources] = useState<SourceConnector[]>([]);
+  const [coverage, setCoverage] = useState<
+    {
+      name: string;
+      status: string;
+      active_fresher_jobs: number;
+      expired_fresher_jobs: number;
+      last_run_fetched: number;
+      last_run_created: number;
+      last_run_consolidated: number;
+      last_run_summary?: string | null;
+    }[]
+  >([]);
 
   useEffect(() => {
     fetchSources().then(setSources);
+    const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+    if (apiBase) {
+      fetch(`${apiBase}/sources/coverage`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.sources) setCoverage(d.sources);
+        })
+        .catch(() => null);
+    }
   }, []);
 
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold text-slate-900">Sources & Settings</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Source Coverage & Settings</h1>
         <p className="text-sm text-slate-600 mt-0.5">
-          Transparent status of integrated permitted job sources. No restricted portals are scraped or bypassed.
+          Transparent fresher-only ingestion audit: fetched, accepted, consolidated, and rejected counts per source.
         </p>
       </div>
+
+      {coverage.length > 0 && (
+        <div className="glass-card rounded-2xl p-5 space-y-3 overflow-x-auto">
+          <h2 className="font-semibold text-slate-900 text-sm">Live Source Coverage & Pre-Insertion Rejection Audit</h2>
+          <table className="w-full text-xs text-left min-w-[640px]">
+            <thead className="text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="py-2 pr-3">Source</th>
+                <th className="py-2 pr-3">Status</th>
+                <th className="py-2 pr-3">Active Fresher</th>
+                <th className="py-2 pr-3">Expired</th>
+                <th className="py-2 pr-3">Last Fetched</th>
+                <th className="py-2 pr-3">Last Accepted</th>
+                <th className="py-2">Last Audit Summary</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {coverage.map((c) => (
+                <tr key={c.name}>
+                  <td className="py-2.5 pr-3 font-semibold text-slate-800">{c.name}</td>
+                  <td className="py-2.5 pr-3">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${c.status === 'ACTIVE' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                      {c.status}
+                    </span>
+                  </td>
+                  <td className="py-2.5 pr-3 font-bold text-blue-700">{c.active_fresher_jobs}</td>
+                  <td className="py-2.5 pr-3 text-slate-500">{c.expired_fresher_jobs}</td>
+                  <td className="py-2.5 pr-3 text-slate-700">{c.last_run_fetched}</td>
+                  <td className="py-2.5 pr-3 text-emerald-700 font-medium">{c.last_run_created}</td>
+                  <td className="py-2.5 text-slate-500">{c.last_run_summary || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="glass-card rounded-2xl p-5 space-y-3">
         <h2 className="font-semibold text-slate-900 flex items-center gap-2">

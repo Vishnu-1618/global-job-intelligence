@@ -184,6 +184,48 @@ def test_api_resume_independent_discovery_and_auth():
         assert adm_res.status_code == 200
         assert adm_res.json()["connectors_total"] == 16
 
+        cov_res = client.get("/api/v1/sources/coverage")
+        assert cov_res.status_code == 200
+        assert len(cov_res.json()["sources"]) == 16
+
+        hyb_res = client.get("/api/v1/search/hybrid?q=python+fresher+intern")
+        assert hyb_res.status_code == 200
+        assert hyb_res.json()["retrieval_mode"] == "hybrid_keyword_skill_freshness_rag"
+        assert hyb_res.json()["llm_generation"] is False
+
+        rm_res = client.get("/api/v1/roadmap/fresher")
+        assert rm_res.status_code == 200
+        assert len(rm_res.json()["phases"]) == 4
+
         exp_res = client.post("/api/v1/jobs/expire-stale")
         assert exp_res.status_code == 200
         assert "expired_count" in exp_res.json()
+
+
+def test_pre_insertion_gate_rejects_experienced_and_unclear():
+    from app.connectors.job_sources import upsert_raw_listing
+    from app.database.session import SessionLocal, init_db
+    init_db()
+    with SessionLocal() as db:
+        out_exp = upsert_raw_listing(db, {
+            "source_name": "Greenhouse", "external_job_id": "t_exp_1",
+            "title": "Senior Python Engineer", "company": "TestCorp",
+            "location": "Remote", "description": "Requires 5+ years of Python experience.",
+            "url": "https://example.com/1", "employment_type": "FULL_TIME",
+        })
+        out_unc = upsert_raw_listing(db, {
+            "source_name": "Greenhouse", "external_job_id": "t_unc_1",
+            "title": "Software Engineer", "company": "TestCorp",
+            "location": "Berlin", "description": "Build web services.",
+            "url": "https://example.com/2", "employment_type": "FULL_TIME",
+        })
+        out_ok = upsert_raw_listing(db, {
+            "source_name": "Greenhouse", "external_job_id": "t_int_1",
+            "title": "AI / ML Intern", "company": "TestCorp",
+            "location": "Chennai, India", "description": "Student internship working with Python.",
+            "url": "https://example.com/3", "employment_type": "INTERNSHIP",
+        })
+        db.rollback()
+        assert out_exp == "rejected_experienced"
+        assert out_unc == "rejected_unclear"
+        assert out_ok == "created"

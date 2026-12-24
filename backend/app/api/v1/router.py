@@ -260,6 +260,98 @@ def health(db: Session = Depends(get_db)):
     return {"status": "ok", "jobs_indexed": job_count, "llm_provider": get_settings().LLM_PROVIDER, "database_engine": db_engine}
 
 
+@router.get("/sources/coverage")
+def sources_coverage(db: Session = Depends(get_db)):
+    """Lightweight Source Coverage & Fresher-Rejection Audit Dashboard."""
+    ensure_connectors_seeded(db)
+    conns = db.query(ConnectorRegistry).order_by(ConnectorRegistry.name).all()
+    active_by_src = dict(
+        db.query(Job.primary_source_name, func.count(Job.id))
+        .filter(Job.availability_status == "ACTIVE")
+        .group_by(Job.primary_source_name)
+        .all()
+    )
+    expired_by_src = dict(
+        db.query(Job.primary_source_name, func.count(Job.id))
+        .filter(Job.availability_status == "EXPIRED")
+        .group_by(Job.primary_source_name)
+        .all()
+    )
+    out = []
+    for c in conns:
+        last_run = db.query(CollectionRun).filter_by(connector_name=c.name).order_by(CollectionRun.started_at.desc()).first()
+        out.append({
+            "name": c.name,
+            "provider_name": c.provider_name,
+            "status": c.status,
+            "enabled": c.enabled,
+            "active_fresher_jobs": active_by_src.get(c.name, 0),
+            "expired_fresher_jobs": expired_by_src.get(c.name, 0),
+            "last_run_fetched": last_run.fetched_count if last_run else 0,
+            "last_run_created": last_run.created_count if last_run else 0,
+            "last_run_consolidated": last_run.consolidated_count if last_run else 0,
+            "last_run_summary": last_run.error_message if last_run else None,
+            "last_successful_collection": c.last_successful_collection.isoformat() if c.last_successful_collection else None,
+        })
+    return {"sources": out}
+
+
+@router.get("/search/hybrid")
+def hybrid_fresher_search(
+    q: str = Query(min_length=1, max_length=300),
+    limit: int = Query(default=20, ge=1, le=50),
+    db: Session = Depends(get_db),
+):
+    """Lightweight no-paid-key hybrid RAG retrieval (keyword + skill + fresher + India/TN + recency)."""
+    parsed = parse_nl_search_query(q)
+    rows = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)))
+        .all()
+    )
+    tokens = [t.lower() for t in (parsed.get("q") or q).split() if len(t) > 1]
+    scored = []
+    for j in rows:
+        title_low = (j.normalized_title or "").lower()
+        desc_low = (j.description or "").lower()
+        skills_low = [s.lower() for s in (j.required_skills or [])]
+        score = 0.0
+        reasons = []
+        for t in tokens:
+            if t in title_low:
+                score += 4.0
+                reasons.append(f"title matches '{t}'")
+            if any(t in s for s in skills_low):
+                score += 3.0
+                reasons.append(f"skill matches '{t}'")
+            elif t in desc_low:
+                score += 1.0
+        tier_score, tier_label = _location_tier(j.country, j.normalized_location, j.work_arrangement)
+        score += tier_score * 1.2
+        if parsed.get("country") and j.country.lower() == parsed["country"].lower():
+            score += 3.0
+            reasons.append(f"country match ({j.country})")
+        if j.verification_status == "VERIFIED":
+            score += 1.5
+            reasons.append("verified official board")
+        if tokens and score <= tier_score * 1.2 + 1.5:
+            continue
+        item = _serialize_job(j)
+        item["rag_score"] = round(score, 2)
+        item["rag_reasons"] = reasons[:4]
+        scored.append((score, item))
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return {
+        "query": q,
+        "parsed_filters": parsed,
+        "retrieval_mode": "hybrid_keyword_skill_freshness_rag",
+        "llm_generation": False,
+        "total": len(scored),
+        "items": [it for _, it in scored[:limit]],
+    }
+
+
 @router.get("/sources")
 def list_sources(db: Session = Depends(get_db)):
     ensure_connectors_seeded(db)
@@ -872,6 +964,15 @@ async def assistant_chat(
         query = query.filter(Job.visa_sponsorship_status == "EXPLICITLY_MENTIONED")
 
     jobs = query.order_by(Job.posting_date.desc().nullslast()).limit(12).all()
+    if not jobs:
+        jobs = (
+            db.query(Job)
+            .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+            .filter(Job.availability_status == "ACTIVE", Job.experience_level.in_(list(FRESHER_ACCEPTED_CATEGORIES)))
+            .order_by(Job.posting_date.desc().nullslast())
+            .limit(8)
+            .all()
+        )
     serialized = [_serialize_job(j) for j in jobs]
     resume_skills = _get_active_resume_skills(db, user)
     res = await generate_assistant_reply(body.message, serialized, resume_skills)
