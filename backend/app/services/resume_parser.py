@@ -24,10 +24,19 @@ def extract_text_from_bytes(content: bytes, file_type: str) -> str:
     ft = file_type.lower().lstrip(".")
     if ft == "pdf":
         reader = PdfReader(io.BytesIO(content))
+        if getattr(reader, "is_encrypted", False):
+            raise ValueError("This PDF is password-protected. Please upload an unlocked PDF or DOCX.")
         return "\n".join((page.extract_text() or "") for page in reader.pages).strip()
     if ft == "docx":
         doc = Document(io.BytesIO(content))
-        return "\n".join(p.text for p in doc.paragraphs if p.text.strip()).strip()
+        parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        # Also extract text from tables (common in 2-column fresher resumes)
+        for table in doc.tables:
+            for row in table.rows:
+                row_txt = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+                if row_txt:
+                    parts.append(row_txt)
+        return "\n".join(parts).strip()
     raise ValueError(f"Unsupported resume format: {file_type}. Only PDF and DOCX are supported.")
 
 

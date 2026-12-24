@@ -73,11 +73,11 @@ if (-not $existingSecret) {
     Write-Host "[OK] Existing INGEST_SECRET found in Windows User environment (kept unchanged)." -ForegroundColor Green
 }
 
-# 6. Register/update twice-daily Windows Scheduled Task (09:00 and 21:00) idempotently (no duplicates)
-$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$RunnerScript`" -Limit $Limit"
+# 6. Register/update twice-daily Windows Scheduled Task (09:00 and 21:00) idempotently (hidden, no duplicates, safe timeout)
+$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -NonInteractive -ExecutionPolicy Bypass -File `"$RunnerScript`" -Limit $Limit"
 $t1 = New-ScheduledTaskTrigger -Daily -At 9:00AM
 $t2 = New-ScheduledTaskTrigger -Daily -At 9:00PM
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 15)
 
 $existingTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 if ($existingTask) {
