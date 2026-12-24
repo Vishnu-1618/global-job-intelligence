@@ -348,6 +348,7 @@ def _is_fresher_candidate_title(title: str, location: str = "") -> bool:
 async def fetch_greenhouse(limit: int = 180) -> list[dict]:
     """Official public Greenhouse career boards — scans FULL boards strictly for fresher/intern/new-grad roles."""
     boards = [
+        ("rubrik", "Rubrik"), ("sigmoid", "Sigmoid"),
         ("stripe", "Stripe"), ("robinhood", "Robinhood"), ("databricks", "Databricks"),
         ("pinterest", "Pinterest"), ("lyft", "Lyft"), ("coinbase", "Coinbase"),
         ("airbnb", "Airbnb"), ("cloudflare", "Cloudflare"), ("mongodb", "MongoDB"),
@@ -428,6 +429,8 @@ async def fetch_themuse(limit: int = 20) -> list[dict]:
 async def fetch_greenhouse_india(limit: int = 50) -> list[dict]:
     """Official public Greenhouse career boards filtered strictly to India/Tamil Nadu openings."""
     boards = [
+        ("rubrik", "Rubrik"),
+        ("sigmoid", "Sigmoid"),
         ("okta", "Okta"),
         ("mongodb", "MongoDB"),
         ("databricks", "Databricks"),
@@ -534,11 +537,16 @@ async def fetch_ashby(limit: int = 50) -> list[dict]:
     return out[:limit]
 
 
-async def fetch_lever(limit: int = 35) -> list[dict]:
-    """Official public Lever ATS boards, prioritizing Intern/New-Grad/Entry roles."""
-    boards = [("palantir", "Palantir"), ("zoox", "Zoox")]
+async def fetch_lever(limit: int = 80) -> list[dict]:
+    """Official public Lever ATS boards, prioritizing India-first + Intern/New-Grad/Entry roles."""
+    boards = [
+        ("paytm", "Paytm"),
+        ("zeta", "Zeta"),
+        ("fampay", "FamPay"),
+        ("palantir", "Palantir"),
+        ("zoox", "Zoox"),
+    ]
     out: list[dict] = []
-    per_board = max(10, limit // 2)
     async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
         for slug, comp_name in boards:
             if len(out) >= limit:
@@ -578,14 +586,17 @@ async def fetch_lever(limit: int = 35) -> list[dict]:
     return out[:limit]
 
 
-async def fetch_smartrecruiters(limit: int = 50) -> list[dict]:
-    """Official public SmartRecruiters India API (BoschGroup, Eurofins, WesternDigital).
+async def fetch_smartrecruiters(limit: int = 80) -> list[dict]:
+    """Official public SmartRecruiters India API (BoschGroup, Eurofins, Sutherland, Freshworks, WesternDigital, Continental).
     Prioritizes Tamil Nadu (Chennai, Coimbatore, Madurai) + Fresher/Intern/Graduate roles first.
     """
     boards = [
         ("BoschGroup", "Bosch"),
         ("Eurofins", "Eurofins"),
+        ("Sutherland", "Sutherland"),
+        ("Freshworks", "Freshworks"),
         ("WesternDigital", "Western Digital"),
+        ("Continental", "Continental"),
     ]
     tn_tokens = ("chennai", "coimbatore", "madurai", "tamil nadu", "trichy", "salem")
     fresher_tokens = ("intern", "trainee", "graduate", "fresher", "junior", "entry", "associate", "0-1", "campus")

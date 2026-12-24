@@ -1,17 +1,33 @@
-import { useState } from 'react';
-import { FileText, Trash2, Upload } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Copy, FileText, Trash2, Upload } from 'lucide-react';
 import {
   deleteLocalResume,
+  fetchJobs,
   getLocalResumes,
   savePastedResumeText,
   uploadResumeFile,
 } from '../services/api';
-import type { ResumeProfile } from '../types';
+import type { Job, ResumeProfile } from '../types';
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
 
 export default function ResumePage() {
   const [resumes, setResumes] = useState<ResumeProfile[]>(getLocalResumes());
   const [pasteText, setPasteText] = useState('');
+  const [activeText, setActiveText] = useState('');
   const [msg, setMsg] = useState('');
+  const [jobsList, setJobsList] = useState<Job[]>([]);
+  const [selectedJobId, setSelectedJobId] = useState('');
+  const [compareResult, setCompareResult] = useState<{
+    job_title: string;
+    company: string;
+    compatibility: { score: number | null; matched_skills: string[]; missing_skills: string[]; explanation: string };
+    suggestions: string[];
+    improved_summary_draft: string;
+    notice: string;
+  } | null>(null);
+  const [comparing, setComparing] = useState(false);
+
   const [deepReport, setDeepReport] = useState<{
     completeness_score: number;
     graduation_year_detected?: string | null;
@@ -21,24 +37,33 @@ export default function ResumePage() {
     notice: string;
   } | null>(null);
 
+  useEffect(() => {
+    fetchJobs({ page: 1, page_size: 40, max_age_days: 365, sort: 'fresher_first' })
+      .then((res) => {
+        setJobsList(res.items);
+        if (res.items.length > 0) setSelectedJobId(res.items[0].id);
+      })
+      .catch(() => {});
+  }, []);
+
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     await uploadResumeFile(file);
     setResumes(getLocalResumes());
-    setMsg(`Processed "${file.name}". Skill match scores are now enabled across Discover Jobs!`);
+    setMsg(`Processed "${file.name}". Skill match scores are now enabled across Find Jobs!`);
   };
 
   const handlePaste = async () => {
-    if (!pasteText.trim()) return;
     const text = pasteText.trim();
+    if (!text) return;
+    setActiveText(text);
     savePastedResumeText('My Resume Profile', text);
     setResumes(getLocalResumes());
     setMsg('Resume skills extracted and activated for job compatibility scoring.');
     try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
-      if (apiBase && text.length >= 20) {
-        const r = await fetch(`${apiBase}/resumes/analyze-text`, {
+      if (API_BASE && text.length >= 20) {
+        const r = await fetch(`${API_BASE}/resumes/analyze-text`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text }),
@@ -50,12 +75,38 @@ export default function ResumePage() {
     } catch {
       // keep local extraction active
     }
-    setPasteText('');
+  };
+
+  const handleCompareJob = async () => {
+    const text = (pasteText.trim() || activeText.trim());
+    if (!selectedJobId || text.length < 20) {
+      setMsg('Paste your resume text (at least 20 characters) above before comparing with a job.');
+      return;
+    }
+    setComparing(true);
+    try {
+      const r = await fetch(`${API_BASE}/resumes/compare-job`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resume_text: text, job_id: selectedJobId }),
+      });
+      if (r.ok) {
+        setCompareResult(await r.json());
+      }
+    } finally {
+      setComparing(false);
+    }
   };
 
   const handleDelete = (id: string) => {
     setResumes(deleteLocalResume(id));
-    setMsg('Resume deleted. General job discovery remains fully active.');
+    setMsg('Resume deleted. General fresher job discovery remains fully active.');
+  };
+
+  const copySummary = () => {
+    if (!compareResult?.improved_summary_draft) return;
+    navigator.clipboard.writeText(compareResult.improved_summary_draft);
+    setMsg('Improved summary draft copied to clipboard.');
   };
 
   return (
@@ -63,7 +114,7 @@ export default function ResumePage() {
       <div>
         <h1 className="text-2xl font-bold text-slate-900">Resume Intelligence (Optional)</h1>
         <p className="text-sm text-slate-600 mt-0.5">
-          Uploading a resume is always optional. Deleting it never disables global job discovery.
+          Transparent ATS readability checks, skill-gap comparison against real fresher jobs, and truthful summary drafting. Never fabricates experience.
         </p>
       </div>
 
@@ -84,21 +135,98 @@ export default function ResumePage() {
         </label>
 
         <div className="glass-card rounded-2xl p-5 space-y-3">
-          <div className="font-semibold text-slate-900 text-sm">Or Paste Resume Text for Instant Skill Matching</div>
+          <div className="font-semibold text-slate-900 text-sm">Or Paste Resume Text for Full Analysis & Job Comparison</div>
           <textarea
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
-            rows={4}
-            placeholder="Paste your skills, projects, and experience here..."
+            rows={5}
+            placeholder="Paste your education, skills, projects, certifications, and internships here..."
             className="w-full p-3 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30"
           />
           <button
             onClick={handlePaste}
             className="px-4 py-2 rounded-xl gradient-brand text-white text-sm font-semibold"
           >
-            Extract Skills & Enable Matching
+            Analyze Resume & Extract Skills
           </button>
         </div>
+      </div>
+
+      {/* Compare Resume Against Real Fresher Job */}
+      <div className="glass-card rounded-2xl p-5 space-y-3 border-violet-200">
+        <h2 className="font-semibold text-slate-900 text-sm">Compare Resume Against an Actual Fresher Job</h2>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <select
+            value={selectedJobId}
+            onChange={(e) => setSelectedJobId(e.target.value)}
+            className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700"
+          >
+            {jobsList.map((j) => (
+              <option key={j.id} value={j.id}>
+                {j.title} — {j.company} ({j.country})
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={handleCompareJob}
+            disabled={comparing || !selectedJobId}
+            className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+          >
+            {comparing ? 'Comparing...' : 'Compare with Selected Job'}
+          </button>
+        </div>
+
+        {compareResult && (
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-slate-900">
+                {compareResult.job_title} — {compareResult.company}
+              </div>
+              <span className="px-3 py-1 rounded-full gradient-brand text-white font-bold">
+                {compareResult.compatibility.score ?? 'N/A'}% Keyword Overlap
+              </span>
+            </div>
+            <p className="text-slate-600">{compareResult.compatibility.explanation}</p>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <div className="font-semibold text-emerald-700 mb-1">Matched Skills</div>
+                <div className="flex flex-wrap gap-1">
+                  {compareResult.compatibility.matched_skills.length
+                    ? compareResult.compatibility.matched_skills.map((s) => (
+                        <span key={s} className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">{s}</span>
+                      ))
+                    : <span className="text-slate-400">None directly matched</span>}
+                </div>
+              </div>
+              <div>
+                <div className="font-semibold text-amber-700 mb-1">Missing Keywords</div>
+                <div className="flex flex-wrap gap-1">
+                  {compareResult.compatibility.missing_skills.length
+                    ? compareResult.compatibility.missing_skills.map((s) => (
+                        <span key={s} className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">{s}</span>
+                      ))
+                    : <span className="text-emerald-700">No gaps detected</span>}
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <div className="font-semibold text-slate-800">Actionable Improvements</div>
+              <ul className="list-disc pl-4 text-slate-600 space-y-0.5">
+                {compareResult.suggestions.map((s, i) => <li key={i}>{s}</li>)}
+              </ul>
+            </div>
+            <div className="rounded-lg bg-white border border-slate-200 p-3 flex items-start justify-between gap-2">
+              <div>
+                <div className="font-semibold text-slate-800 mb-1">Truthful Summary Draft</div>
+                <p className="text-slate-700">{compareResult.improved_summary_draft}</p>
+              </div>
+              <button onClick={copySummary} className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 shrink-0" aria-label="Copy summary draft">
+                <Copy className="w-3.5 h-3.5 text-slate-600" />
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500">{compareResult.notice}</p>
+          </div>
+        )}
       </div>
 
       {deepReport && (

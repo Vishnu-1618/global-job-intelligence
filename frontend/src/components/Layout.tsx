@@ -9,10 +9,9 @@ import {
   ClipboardCheck,
   FileText,
   Globe2,
-  GraduationCap,
   LayoutDashboard,
+  Map,
   Menu,
-  Search,
   Settings,
   X,
 } from 'lucide-react';
@@ -21,13 +20,12 @@ import { getDataMode } from '../services/api';
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/jobs', label: 'Find Jobs', icon: Briefcase },
-  { to: '/internships', label: 'Internships & Grad', icon: GraduationCap },
-  { to: '/search', label: 'AI Search', icon: Search },
+  { to: '/companies', label: 'Companies', icon: Building2 },
   { to: '/assistant', label: 'AI Career Assistant', icon: Bot },
   { to: '/resume', label: 'Resume Intelligence', icon: FileText },
   { to: '/applications', label: 'My Applications', icon: ClipboardCheck },
   { to: '/saved', label: 'Saved Jobs', icon: Bookmark },
-  { to: '/roadmap', label: 'Career Roadmap', icon: Building2 },
+  { to: '/roadmap', label: 'Career Roadmap', icon: Map },
   { to: '/notifications', label: 'Notifications', icon: Bell },
   { to: '/settings', label: 'Settings & Sources', icon: Settings },
 ];

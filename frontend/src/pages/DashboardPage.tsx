@@ -64,14 +64,14 @@ export default function DashboardPage() {
   const t = data?.totals;
 
   const stats = [
-    { label: 'Active Global Jobs', value: t?.active_jobs ?? 0, to: '/jobs?max_age_days=365', icon: Briefcase, color: 'from-blue-600 to-cyan-500' },
-    { label: 'Fresher-Friendly Jobs', value: t?.fresher_jobs ?? 0, to: '/jobs?fresher_only=true&max_age_days=365', icon: ShieldCheck, color: 'from-emerald-600 to-teal-500' },
+    { label: 'Active Fresher Jobs', value: t?.active_jobs ?? 0, to: '/jobs?max_age_days=365', icon: Briefcase, color: 'from-blue-600 to-cyan-500' },
+    { label: 'Full-Time Fresher', value: (t as { full_time_fresher_jobs?: number } | undefined)?.full_time_fresher_jobs ?? 0, to: '/jobs?tab=fulltime&max_age_days=365', icon: ShieldCheck, color: 'from-emerald-600 to-teal-500' },
     { label: 'India-Based Jobs', value: t?.india_jobs ?? 0, to: '/jobs?country=India&max_age_days=365', icon: Globe2, color: 'from-orange-500 to-amber-500' },
     { label: 'Tamil Nadu Jobs', value: t?.tamil_nadu_jobs ?? 0, to: '/jobs?country=India&city=Tamil+Nadu&max_age_days=365', icon: Globe2, color: 'from-rose-500 to-orange-500' },
-    { label: 'Internships', value: t?.internships ?? 0, to: '/jobs?experience_level=INTERNSHIP&max_age_days=365', icon: Briefcase, color: 'from-violet-600 to-purple-500' },
-    { label: 'Verified Official', value: t?.verified_jobs ?? 0, to: '/jobs?verification_status=VERIFIED&max_age_days=365', icon: ShieldCheck, color: 'from-cyan-600 to-blue-600' },
-    { label: 'Recent (Last 15 Days)', value: t?.recent_15d_jobs ?? 0, to: '/jobs?max_age_days=15', icon: Building2, color: 'from-indigo-600 to-violet-500' },
-    { label: 'Published Salaries', value: t?.jobs_with_salary ?? 0, to: '/jobs?salary_disclosed=true&max_age_days=365', icon: Plane, color: 'from-sky-600 to-blue-500' },
+    { label: 'Internships', value: t?.internships ?? 0, to: '/jobs?tab=internships&max_age_days=365', icon: Briefcase, color: 'from-violet-600 to-purple-500' },
+    { label: 'Multi-Source Jobs', value: (t as { multi_source_jobs?: number } | undefined)?.multi_source_jobs ?? 0, to: '/jobs?max_age_days=365', icon: Building2, color: 'from-cyan-600 to-blue-600' },
+    { label: 'Recent (Last 15 Days)', value: t?.recent_15d_jobs ?? 0, to: '/jobs?max_age_days=15', icon: ShieldCheck, color: 'from-indigo-600 to-violet-500' },
+    { label: 'Verified Official', value: t?.verified_jobs ?? 0, to: '/jobs?verification_status=VERIFIED&max_age_days=365', icon: Plane, color: 'from-sky-600 to-blue-500' },
   ];
 
   return (

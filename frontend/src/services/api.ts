@@ -417,6 +417,7 @@ export interface JobFilters {
   city?: string;
   category?: string;
   work_arrangement?: string;
+  employment_type?: string;
   experience_level?: string;
   source?: string;
   verification_status?: string;

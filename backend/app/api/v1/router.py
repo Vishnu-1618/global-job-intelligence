@@ -1521,3 +1521,108 @@ def analyze_resume_text_endpoint(body: AnalyzeResumeTextIn, db: Session = Depend
         "ats_checks": ats_checks,
         "notice": "All findings are extracted directly from the text you provided. No skills, experience, or achievements are invented.",
     }
+
+
+class ResumeJobCompareIn(BaseModel):
+    resume_text: str = Field(min_length=20, max_length=30000)
+    job_id: str
+
+
+@router.post("/resumes/compare-job")
+def compare_resume_with_job(body: ResumeJobCompareIn, db: Session = Depends(get_db)):
+    """Compare pasted/uploaded resume text against a real platform fresher job description."""
+    job = db.query(Job).options(joinedload(Job.company)).filter_by(id=body.job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    analysis = analyze_resume_text(body.resume_text)
+    resume_skills = analysis["explicit_skills"]
+    compat = score_job_compatibility(resume_skills, job.required_skills or [], job.normalized_title)
+    suggestions = []
+    if compat["missing_skills"]:
+        suggestions.append(f"Consider adding truthful project evidence or learning: {', '.join(compat['missing_skills'][:6])}.")
+    if not analysis["structured_profile"].get("has_metrics"):
+        suggestions.append("Add measurable impact metrics (e.g., '% improvement', 'latency reduced', 'users served') where truthful.")
+    suggestions.append("Mirror the job's exact core terminology in your summary and project bullets without fabricating experience.")
+    improved_summary = (
+        f"Entry-level {job.job_category} candidate targeting {job.normalized_title} at {job.company.name if job.company else 'the employer'}. "
+        + (f"Demonstrated skills in {', '.join(compat['matched_skills'][:6])}." if compat["matched_skills"] else f"Currently building core skills relevant to {job.job_category}.")
+    )
+    return {
+        "job_id": job.id,
+        "job_title": job.normalized_title,
+        "company": job.company.name if job.company else "Unknown",
+        "compatibility": compat,
+        "suggestions": suggestions,
+        "improved_summary_draft": improved_summary,
+        "notice": "Transparent keyword & skill comparison only — does not guarantee passing every ATS system and never fabricates qualifications.",
+    }
+
+
+class AssistantJobExplainIn(BaseModel):
+    job_id: str
+
+
+@router.post("/assistant/explain-job")
+def assistant_explain_job(body: AssistantJobExplainIn, db: Session = Depends(get_db)):
+    """Explain an actual job listing in simple fresher-friendly language with red-flag check."""
+    job = db.query(Job).options(joinedload(Job.company), joinedload(Job.verifications)).filter_by(id=body.job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    is_fresher, reason = fresher_eligibility_info(job.experience_level, job.normalized_title)
+    verif = job.verifications[-1] if job.verifications else None
+    skills = job.required_skills or []
+    return {
+        "job_id": job.id,
+        "title": job.normalized_title,
+        "company": job.company.name if job.company else "Unknown",
+        "simple_summary": f"This is a {job.work_arrangement.lower()} {job.employment_type.replace('_', ' ').lower()} role in {job.normalized_location} ({job.country}) focused on {job.job_category}.",
+        "eligibility": {"fresher_eligible": is_fresher, "category": job.experience_level, "explanation": reason},
+        "core_skills": skills[:8],
+        "verification_status": job.verification_status,
+        "red_flags": (verif.risk_indicators if verif and verif.risk_indicators else []),
+        "honest_disclosure": "Analysis is rule-based directly from the stored employer listing (no generative LLM or invented company details).",
+    }
+
+
+class MockInterviewIn(BaseModel):
+    role: str = Field(default="Python Developer Fresher", max_length=120)
+    job_id: Optional[str] = None
+    answer: Optional[str] = Field(default=None, max_length=3000)
+
+
+@router.post("/assistant/mock-interview")
+def assistant_mock_interview(body: MockInterviewIn, db: Session = Depends(get_db)):
+    """Interactive rule-based technical & HR mock interview workspace."""
+    skills: list[str] = []
+    role_label = body.role
+    if body.job_id:
+        job = db.query(Job).filter_by(id=body.job_id).first()
+        if job:
+            role_label = job.normalized_title
+            skills = (job.required_skills or [])[:5]
+    questions = [
+        {"type": "Technical", "question": f"Explain a real project where you used {skills[0] if skills else 'Python or SQL'}. What problem did it solve?", "sample_tip": "Use Problem → Approach → Result with one concrete metric."},
+        {"type": "Technical", "question": f"What is the difference between a list/array and a hash map/dictionary, and when do you use each?", "sample_tip": "Mention O(1) average key lookup vs ordered indexing."},
+        {"type": "HR", "question": f"Why are you applying for a {role_label} role and what makes you ready as a fresher?", "sample_tip": "Connect 1–2 projects, learning speed, and genuine interest in the role."},
+        {"type": "HR", "question": "Tell me about a bug or setback you faced during a project and how you solved it.", "sample_tip": "Show calm debugging steps and what you learned afterward."},
+    ]
+    feedback = None
+    if body.answer and body.answer.strip():
+        words = len(body.answer.split())
+        has_metric = any(ch.isdigit() for ch in body.answer)
+        tips = []
+        if words < 25:
+            tips.append("Your answer is quite short — aim for 60–120 words using Situation, Action, and Result.")
+        else:
+            tips.append(f"Good length ({words} words) for a structured spoken answer.")
+        if not has_metric:
+            tips.append("Add a concrete number or measurable outcome (e.g., speed, count, accuracy) to make it stronger.")
+        if not any(k in body.answer.lower() for k in ("built", "implemented", "fixed", "designed", "tested", "created", "learned")):
+            tips.append("Use stronger action verbs (built, implemented, tested, debugged) to highlight your personal contribution.")
+        feedback = {"word_count": words, "has_metrics": has_metric, "suggestions": tips}
+    return {
+        "role": role_label,
+        "questions": questions,
+        "feedback": feedback,
+        "notice": "Rule-based coaching grounded in common fresher interview rubrics (no paid LLM required).",
+    }
