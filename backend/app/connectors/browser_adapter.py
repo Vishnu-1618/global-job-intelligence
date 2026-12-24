@@ -42,6 +42,54 @@ class BrowserSourceConfig:
     })
 
 
+def fetch_static_with_conditional(
+    url: str,
+    cache_dir: Optional[Path] = None,
+    timeout: float = 15.0,
+    user_agent: str = "GlobalJobIQ-PublicFresherBot/1.0",
+) -> dict:
+    """Conditional HTTP GET using ETag / Last-Modified headers for low-bandwidth incremental sync.
+    Immediately stops on 401/403 and marks source RESTRICTED / AUTH_REQUIRED (no bypass/retry).
+    """
+    headers = {"User-Agent": user_agent}
+    meta_fp = _cache_path(cache_dir, f"meta:{url}") if cache_dir else None
+    if meta_fp and meta_fp.exists():
+        try:
+            meta = json.loads(meta_fp.read_text(encoding="utf-8"))
+            if meta.get("etag"):
+                headers["If-None-Match"] = meta["etag"]
+            if meta.get("last_modified"):
+                headers["If-Modified-Since"] = meta["last_modified"]
+        except Exception:
+            pass
+    try:
+        r = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+        if r.status_code == 304:
+            return {"status": "NOT_MODIFIED", "http_status": 304, "text": ""}
+        if r.status_code == 401:
+            return {"status": "AUTH_REQUIRED", "http_status": 401, "text": ""}
+        if r.status_code == 403:
+            return {"status": "RESTRICTED", "http_status": 403, "text": ""}
+        if r.status_code >= 400:
+            return {"status": "FAILED", "http_status": r.status_code, "text": ""}
+        if meta_fp:
+            try:
+                meta_fp.parent.mkdir(parents=True, exist_ok=True)
+                meta_fp.write_text(
+                    json.dumps({
+                        "etag": r.headers.get("etag"),
+                        "last_modified": r.headers.get("last-modified"),
+                        "ts": time.time(),
+                    }),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+        return {"status": "OK", "http_status": r.status_code, "text": r.text}
+    except Exception as exc:
+        return {"status": "FAILED", "http_status": 0, "error": str(exc)[:200], "text": ""}
+
+
 def is_robots_allowed(url: str, user_agent: str = "GlobalJobIQ-PublicFresherBot") -> bool:
     """Check target site's robots.txt before automated fetching. Defaults to False on 403/disallow."""
     parsed = urlparse(url)

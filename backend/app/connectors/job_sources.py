@@ -460,6 +460,7 @@ async def fetch_greenhouse_india(limit: int = 50) -> list[dict]:
                 in_jobs = [
                     j for j in jobs
                     if any(k in ((j.get("location") or {}).get("name") or "").lower() for k in india_tokens)
+                    and _is_fresher_candidate_title(j.get("title") or "")
                 ][:per_board]
                 for it in in_jobs:
                     if len(out) >= limit:
