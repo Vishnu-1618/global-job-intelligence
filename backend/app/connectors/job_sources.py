@@ -113,6 +113,20 @@ DEFAULT_CONNECTORS = [
         "supported_scope": "India & Tamil Nadu Official Employer Openings (Chennai, Coimbatore, Bengaluru, Pune, Hyderabad)",
     },
     {
+        "name": "RemoteOK",
+        "provider_name": "RemoteOK Public JSON API",
+        "base_url": "https://remoteok.com/api",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "Global Remote (Tech, AI, Design, Marketing & Salary metadata)",
+    },
+    {
+        "name": "Working Nomads",
+        "provider_name": "Working Nomads Public Jobs API",
+        "base_url": "https://www.workingnomads.com/api/exposed_jobs/",
+        "access_method": "PUBLIC_API",
+        "supported_scope": "Global Remote (Tech & Non-Tech)",
+    },
+    {
         "name": "Adzuna",
         "provider_name": "Adzuna Official Jobs API (requires ADZUNA_APP_ID / ADZUNA_APP_KEY)",
         "base_url": "https://api.adzuna.com/v1/api/jobs/",
@@ -195,30 +209,38 @@ async def fetch_remotive(limit: int = 40) -> list[dict]:
         return out
 
 
-async def fetch_arbeitnow(limit: int = 40) -> list[dict]:
+async def fetch_arbeitnow(limit: int = 80) -> list[dict]:
+    out: list[dict] = []
+    max_pages = max(1, min(3, (limit + 49) // 50))
     async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
-        r = await client.get("https://www.arbeitnow.com/api/job-board-api")
-        r.raise_for_status()
-        items = r.json().get("data", [])[:limit]
-        out = []
-        for it in items:
-            out.append({
-                "source_name": "Arbeitnow",
-                "external_job_id": str(it.get("slug") or it.get("url")),
-                "title": it.get("title") or "Untitled Role",
-                "company": it.get("company_name") or "Unknown",
-                "company_logo": None,
-                "location": it.get("location") or ("Remote" if it.get("remote") else "Europe"),
-                "remote": bool(it.get("remote")),
-                "employment_type": "FULL_TIME",
-                "raw_category": ", ".join(it.get("tags", [])[:2]) if isinstance(it.get("tags"), list) else "",
-                "description": it.get("description") or "",
-                "raw_salary": None,
-                "url": it.get("url") or "",
-                "posted_at": _parse_dt(it.get("created_at")),
-                "explicit_visa": it.get("visa_sponsorship") if isinstance(it.get("visa_sponsorship"), bool) else None,
-            })
-        return out
+        for page in range(1, max_pages + 1):
+            if len(out) >= limit:
+                break
+            r = await client.get(f"https://www.arbeitnow.com/api/job-board-api?page={page}")
+            r.raise_for_status()
+            items = r.json().get("data", [])
+            if not items:
+                break
+            for it in items:
+                if len(out) >= limit:
+                    break
+                out.append({
+                    "source_name": "Arbeitnow",
+                    "external_job_id": str(it.get("slug") or it.get("url")),
+                    "title": it.get("title") or "Untitled Role",
+                    "company": it.get("company_name") or "Unknown",
+                    "company_logo": None,
+                    "location": it.get("location") or ("Remote" if it.get("remote") else "Europe"),
+                    "remote": bool(it.get("remote")),
+                    "employment_type": "FULL_TIME",
+                    "raw_category": ", ".join(it.get("tags", [])[:2]) if isinstance(it.get("tags"), list) else "",
+                    "description": it.get("description") or "",
+                    "raw_salary": None,
+                    "url": it.get("url") or "",
+                    "posted_at": _parse_dt(it.get("created_at")),
+                    "explicit_visa": it.get("visa_sponsorship") if isinstance(it.get("visa_sponsorship"), bool) else None,
+                })
+    return out[:limit]
 
 
 async def fetch_jobicy(limit: int = 40, geo: Optional[str] = None, source_label: str = "Jobicy") -> list[dict]:
@@ -640,6 +662,70 @@ async def fetch_adzuna_adapter(limit: int = 25) -> list[dict]:
         return out
 
 
+async def fetch_remoteok(limit: int = 50) -> list[dict]:
+    """RemoteOK public JSON API (attribution preserved via direct listing URL)."""
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        r = await client.get("https://remoteok.com/api")
+        r.raise_for_status()
+        data = r.json()
+        items = [it for it in data if isinstance(it, dict) and it.get("position") and it.get("url")][:limit]
+        out = []
+        for it in items:
+            smin = it.get("salary_min") or None
+            smax = it.get("salary_max") or None
+            raw_sal = f"USD {smin}-{smax}/yr" if (smin and smax and (float(smin) > 0 or float(smax) > 0)) else None
+            tags = it.get("tags") or []
+            out.append({
+                "source_name": "RemoteOK",
+                "external_job_id": str(it.get("id") or it.get("url")),
+                "title": it.get("position") or "Untitled Role",
+                "company": it.get("company") or "Unknown",
+                "company_logo": it.get("company_logo") or None,
+                "location": it.get("location") or "Worldwide Remote",
+                "remote": True,
+                "employment_type": "FULL_TIME",
+                "raw_category": ", ".join(tags[:3]) if isinstance(tags, list) else "",
+                "description": it.get("description") or "",
+                "raw_salary": raw_sal,
+                "salary_min": float(smin) if smin and float(smin) > 0 else None,
+                "salary_max": float(smax) if smax and float(smax) > 0 else None,
+                "salary_currency": "USD",
+                "url": it.get("url") or "",
+                "posted_at": _parse_dt(it.get("date") or it.get("epoch")),
+                "explicit_visa": None,
+            })
+        return out
+
+
+async def fetch_workingnomads(limit: int = 40) -> list[dict]:
+    """Working Nomads public JSON API."""
+    async with httpx.AsyncClient(timeout=15, headers={"User-Agent": "GlobalJobIntelligence/1.0"}) as client:
+        r = await client.get("https://www.workingnomads.com/api/exposed_jobs/")
+        r.raise_for_status()
+        items = r.json()[:limit] if isinstance(r.json(), list) else []
+        out = []
+        for it in items:
+            if not isinstance(it, dict) or not it.get("url"):
+                continue
+            out.append({
+                "source_name": "Working Nomads",
+                "external_job_id": str(it.get("url")),
+                "title": it.get("title") or "Untitled Role",
+                "company": it.get("company_name") or "Unknown",
+                "company_logo": None,
+                "location": it.get("location") or "Worldwide Remote",
+                "remote": True,
+                "employment_type": "FULL_TIME",
+                "raw_category": it.get("category_name") or "",
+                "description": it.get("description") or "",
+                "raw_salary": None,
+                "url": it.get("url") or "",
+                "posted_at": _parse_dt(it.get("pub_date")),
+                "explicit_visa": None,
+            })
+        return out
+
+
 FETCHERS = {
     "Remotive": fetch_remotive,
     "Arbeitnow": fetch_arbeitnow,
@@ -652,6 +738,8 @@ FETCHERS = {
     "Ashby": fetch_ashby,
     "Lever": fetch_lever,
     "SmartRecruiters": fetch_smartrecruiters,
+    "RemoteOK": fetch_remoteok,
+    "Working Nomads": fetch_workingnomads,
     "Adzuna": fetch_adzuna_adapter,
     "The Muse": fetch_themuse,
 }

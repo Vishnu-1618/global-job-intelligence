@@ -529,7 +529,7 @@ def evaluate_verification(title: str, description: str, company_name: str, sourc
             f"Collected directly from the employer's official public ATS career board (`{source_name}`) "
             "with a valid HTTPS application link."
         )
-    elif https_ok and company_name and source_name in {"Remotive", "Arbeitnow", "Jobicy", "Jobicy India", "Jobicy Global", "Himalayas", "The Muse"}:
+    elif https_ok and company_name and source_name in {"Remotive", "Arbeitnow", "Jobicy", "Jobicy India", "Jobicy Global", "Himalayas", "RemoteOK", "Working Nomads", "The Muse"}:
         status = "PARTIALLY_VERIFIED"
         confidence = "MEDIUM"
         explanation = (

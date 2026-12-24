@@ -302,7 +302,7 @@ def _run_sync_thread(limit_per_source: int, only_source: Optional[str]) -> list[
 
 @router.post("/sources/sync")
 async def trigger_sync(
-    limit_per_source: int = Query(default=30, ge=5, le=100),
+    limit_per_source: int = Query(default=30, ge=5, le=250),
     source: Optional[str] = Query(default=None),
 ):
     results = await asyncio.to_thread(_run_sync_thread, limit_per_source, source)
@@ -1233,4 +1233,107 @@ def admin_overview(db: Session = Depends(get_db)):
             {"connector": r.connector_name, "status": r.status, "fetched": r.fetched_count, "created": r.created_count, "error": r.error_message}
             for r in runs
         ],
+    }
+
+
+@router.get("/skills/demand")
+def skills_demand(limit: int = Query(default=20, ge=5, le=50), db: Session = Depends(get_db)):
+    """Real database-driven skill demand trends across active jobs."""
+    rows = db.query(Job.required_skills).filter(Job.availability_status == "ACTIVE").all()
+    counts: dict[str, int] = {}
+    for (skills,) in rows:
+        if isinstance(skills, list):
+            for s in skills:
+                if isinstance(s, str) and s.strip():
+                    counts[s.strip()] = counts.get(s.strip(), 0) + 1
+    top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
+    return {"total_active_jobs_analyzed": len(rows), "skills": [{"skill": k, "count": v} for k, v in top]}
+
+
+class CompareJobsIn(BaseModel):
+    job_ids: list[str] = Field(min_length=2, max_length=4)
+
+
+@router.post("/jobs/compare")
+def compare_jobs(body: CompareJobsIn, db: Session = Depends(get_db)):
+    jobs = (
+        db.query(Job)
+        .options(joinedload(Job.company), joinedload(Job.source_records), joinedload(Job.salary_records))
+        .filter(Job.id.in_(body.job_ids))
+        .all()
+    )
+    if len(jobs) < 2:
+        raise HTTPException(status_code=400, detail="Provide at least 2 valid job IDs to compare.")
+    serialized = [_serialize_job(j) for j in jobs]
+    skill_sets = [set(j["skills"]) for j in serialized]
+    shared = sorted(set.intersection(*skill_sets)) if skill_sets else []
+    return {
+        "jobs": serialized,
+        "shared_skills": shared,
+        "comparison_summary": f"Comparing {len(serialized)} roles with {len(shared)} shared extracted skill(s).",
+    }
+
+
+class AnalyzeResumeTextIn(BaseModel):
+    text: str = Field(min_length=20, max_length=30000)
+
+
+@router.post("/resumes/analyze-text")
+def analyze_resume_text_endpoint(body: AnalyzeResumeTextIn, db: Session = Depends(get_db)):
+    """Guest- and user-friendly evidence-based resume analyzer with real market skill-gap check."""
+    import re as _re
+    analysis = analyze_resume_text(body.text)
+    prof = analysis["structured_profile"]
+    sections = prof.get("sections_found", {})
+    score = 30
+    score += 15 if sections.get("education") else 0
+    score += 15 if sections.get("experience") else 0
+    score += 15 if sections.get("projects") else 0
+    score += 10 if sections.get("certifications") else 0
+    score += 10 if prof.get("has_metrics") else 0
+    score += 5 if len(analysis["explicit_skills"]) >= 5 else 0
+    completeness = min(100, score)
+
+    grad_match = _re.search(r"\b(201[89]|202[0-9]|2030)\b", body.text)
+    skills_low = {s.lower() for s in analysis["explicit_skills"]}
+    # Recommend roles honestly based on demonstrated skills
+    recommended_roles = []
+    if {"python", "sql"} & skills_low:
+        recommended_roles.append("Python Developer (Fresher / Entry Level)")
+    if {"machine learning", "nlp", "llm", "ai", "pytorch", "tensorflow"} & skills_low:
+        recommended_roles.append("AI / ML / GenAI Intern")
+    if {"sql", "excel", "tableau", "power bi", "data analysis"} & skills_low:
+        recommended_roles.append("Data Analyst (Fresher)")
+    if {"react", "typescript", "javascript", "html", "css"} & skills_low:
+        recommended_roles.append("Frontend / Full-Stack Junior Developer")
+    if not recommended_roles:
+        recommended_roles.append("IT Graduate Trainee / Technical Support Entry Level")
+
+    # Compare against real market demand in PostgreSQL
+    rows = db.query(Job.required_skills).filter(Job.availability_status == "ACTIVE").all()
+    market_counts: dict[str, int] = {}
+    for (sks,) in rows:
+        if isinstance(sks, list):
+            for s in sks:
+                market_counts[s] = market_counts.get(s, 0) + 1
+    top_market = [k for k, _ in sorted(market_counts.items(), key=lambda kv: kv[1], reverse=True)[:12]]
+    missing_market = [s for s in top_market if s.lower() not in skills_low][:6]
+
+    ats_checks = [
+        {"check": "Education section detected", "passed": bool(sections.get("education"))},
+        {"check": "Projects section detected", "passed": bool(sections.get("projects"))},
+        {"check": "Experience / Internship section detected", "passed": bool(sections.get("experience"))},
+        {"check": "Certifications section detected", "passed": bool(sections.get("certifications"))},
+        {"check": "Quantified achievements / metrics detected", "passed": bool(prof.get("has_metrics"))},
+        {"check": "At least 5 technical/professional skills found", "passed": len(analysis["explicit_skills"]) >= 5},
+    ]
+
+    return {
+        **analysis,
+        "completeness_score": completeness,
+        "graduation_year_detected": grad_match.group(1) if grad_match else None,
+        "recommended_roles": recommended_roles,
+        "missing_in_demand_skills": missing_market,
+        "ats_checks": ats_checks,
+        "notice": "All findings are extracted directly from the text you provided. No skills, experience, or achievements are invented.",
     }

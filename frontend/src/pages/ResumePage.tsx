@@ -12,6 +12,14 @@ export default function ResumePage() {
   const [resumes, setResumes] = useState<ResumeProfile[]>(getLocalResumes());
   const [pasteText, setPasteText] = useState('');
   const [msg, setMsg] = useState('');
+  const [deepReport, setDeepReport] = useState<{
+    completeness_score: number;
+    graduation_year_detected?: string | null;
+    recommended_roles: string[];
+    missing_in_demand_skills: string[];
+    ats_checks: { check: string; passed: boolean }[];
+    notice: string;
+  } | null>(null);
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -21,12 +29,28 @@ export default function ResumePage() {
     setMsg(`Processed "${file.name}". Skill match scores are now enabled across Discover Jobs!`);
   };
 
-  const handlePaste = () => {
+  const handlePaste = async () => {
     if (!pasteText.trim()) return;
-    savePastedResumeText('My Resume Profile', pasteText);
-    setPasteText('');
+    const text = pasteText.trim();
+    savePastedResumeText('My Resume Profile', text);
     setResumes(getLocalResumes());
     setMsg('Resume skills extracted and activated for job compatibility scoring.');
+    try {
+      const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') || '';
+      if (apiBase && text.length >= 20) {
+        const r = await fetch(`${apiBase}/resumes/analyze-text`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        if (r.ok) {
+          setDeepReport(await r.json());
+        }
+      }
+    } catch {
+      // keep local extraction active
+    }
+    setPasteText('');
   };
 
   const handleDelete = (id: string) => {
@@ -76,6 +100,52 @@ export default function ResumePage() {
           </button>
         </div>
       </div>
+
+      {deepReport && (
+        <div className="glass-card rounded-2xl p-6 space-y-4 border-blue-200">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold text-slate-900">Resume Completeness & Market Skill-Gap Report</h2>
+              <p className="text-xs text-slate-500">{deepReport.notice}</p>
+            </div>
+            <div className="px-4 py-1.5 rounded-full gradient-brand text-white text-sm font-bold">
+              {deepReport.completeness_score}% Complete
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="font-semibold text-slate-800">ATS Readability Checks</div>
+              {deepReport.ats_checks.map((c) => (
+                <div key={c.check} className={c.passed ? 'text-emerald-700' : 'text-amber-700'}>
+                  {c.passed ? '✓' : '○'} {c.check}
+                </div>
+              ))}
+              {deepReport.graduation_year_detected && (
+                <div className="pt-1 font-medium text-slate-700">Graduation year detected: {deepReport.graduation_year_detected}</div>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="font-semibold text-slate-800">Recommended Fresher Roles</div>
+              <ul className="list-disc pl-4 text-slate-700 space-y-1">
+                {deepReport.recommended_roles.map((role) => <li key={role}>{role}</li>)}
+              </ul>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="font-semibold text-slate-800">Top Missing Market Skills</div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {deepReport.missing_in_demand_skills.length
+                  ? deepReport.missing_in_demand_skills.map((s) => (
+                      <span key={s} className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-medium">{s}</span>
+                    ))
+                  : <span className="text-emerald-700">Strong overlap with top active job skills!</span>}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="space-y-3">
         <h2 className="font-semibold text-slate-900">Stored Resume Profiles ({resumes.length})</h2>

@@ -159,7 +159,16 @@ def test_api_resume_independent_discovery_and_auth():
 
         src_res = client.get("/api/v1/sources")
         assert src_res.status_code == 200
-        assert len(src_res.json()["connectors"]) == 14
+        assert len(src_res.json()["connectors"]) == 16
+
+        sk_res = client.get("/api/v1/skills/demand")
+        assert sk_res.status_code == 200
+        assert "skills" in sk_res.json()
+
+        ra_res = client.post("/api/v1/resumes/analyze-text", json={"text": "B.Tech IT 2025. Skills: Python, SQL, FastAPI, React, Docker. Projects: Job Intelligence Platform with 1000 users."})
+        assert ra_res.status_code == 200
+        assert ra_res.json()["completeness_score"] >= 70
+        assert ra_res.json()["graduation_year_detected"] == "2025"
 
         nl_res = client.get("/api/v1/search/parse?query=remote+react+jobs+in+Canada")
         assert nl_res.status_code == 200
@@ -167,7 +176,7 @@ def test_api_resume_independent_discovery_and_auth():
 
         adm_res = client.get("/api/v1/admin/overview")
         assert adm_res.status_code == 200
-        assert adm_res.json()["connectors_total"] == 14
+        assert adm_res.json()["connectors_total"] == 16
 
         exp_res = client.post("/api/v1/jobs/expire-stale")
         assert exp_res.status_code == 200
